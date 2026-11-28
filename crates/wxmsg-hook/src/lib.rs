@@ -468,40 +468,51 @@ unsafe extern "system" fn veh(info: *mut EXCEPTION_POINTERS) -> i32 {
         if address == send_target && send_target != 0 {
             let _ = write_byte(send_target, SEND_ORIG.load(Ordering::SeqCst) as u8);
             if !STOPPING.load(Ordering::SeqCst) && !SENDING.swap(true, Ordering::SeqCst) {
-                let message = QUEUE.get().and_then(|queue| {
-                    queue
-                        .lock()
-                        .ok()
-                        .and_then(|mut queue| queue.pop_front())
-                });
-                if let Some(message) = message {
-                    let base = BASE.load(Ordering::SeqCst);
-                    let ok = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        send_one(base, &message)
-                    }))
-                    .unwrap_or(false);
-                    let status0 = STATUS0.load(Ordering::SeqCst) as u8;
-                    if ok {
-                        push_ack(proto::AckMessage {
-                            id: message.id,
-                            ok: true,
-                            status0,
+                // 一次借线程、ctx 只取一次，然后循环排空整个队列。
+                // 之前每条消息都要重新走一遍 GetCoroCtx/GetMsgSvc/GetMsgCtx，
+                // 高频发送时开销是现在的 N 倍（N = 队列长度）。
+                let base = BASE.load(Ordering::SeqCst);
+                let ctx = borrow_ctx(base);
+                if let Some(ctx) = ctx {
+                    // 单批最多 64 条，避免长时间占用协程线程
+                    for _ in 0..64 {
+                        let message = QUEUE.get().and_then(|queue| {
+                            queue
+                                .lock()
+                                .ok()
+                                .and_then(|mut queue| queue.pop_front())
                         });
-                    } else if message.attempts < 3 {
-                        if let Some(queue) = QUEUE.get() {
-                            if let Ok(mut queue) = queue.lock() {
-                                queue.push_front(Message {
-                                    attempts: message.attempts + 1,
-                                    ..message
-                                });
+                        let Some(message) = message else { break };
+
+                        let ok = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                            send_one_with_ctx(base, ctx, &message)
+                        }))
+                        .unwrap_or(false);
+                        let status0 = STATUS0.load(Ordering::SeqCst) as u8;
+                        if ok {
+                            push_ack(proto::AckMessage {
+                                id: message.id,
+                                ok: true,
+                                status0,
+                            });
+                        } else if message.attempts < 3 {
+                            if let Some(queue) = QUEUE.get() {
+                                if let Ok(mut queue) = queue.lock() {
+                                    queue.push_front(Message {
+                                        attempts: message.attempts + 1,
+                                        ..message
+                                    });
+                                }
                             }
+                            // 失败重试时退出本批，避免同一批里反复重试同一条
+                            break;
+                        } else {
+                            push_ack(proto::AckMessage {
+                                id: message.id,
+                                ok: false,
+                                status0,
+                            });
                         }
-                    } else {
-                        push_ack(proto::AckMessage {
-                            id: message.id,
-                            ok: false,
-                            status0,
-                        });
                     }
                 }
                 SENDING.store(false, Ordering::SeqCst);
@@ -689,11 +700,49 @@ struct Pair {
     c: *mut c_void,
 }
 
-unsafe fn send_one(base: usize, message: &Message) -> bool {
+/// 借协程线程并取到 ctx（四步链的前三步）。
+/// 一次借用可复用于多条消息 —— 这是「循环排空队列」优化的关键。
+unsafe fn borrow_ctx(base: usize) -> Option<*mut c_void> {
+    let mut coro = Pair {
+        p: std::ptr::null_mut(),
+        c: std::ptr::null_mut(),
+    };
+    let p_coro: unsafe extern "system" fn(*mut Pair) = std::mem::transmute(base + R_CORO);
+    p_coro(&mut coro);
+    if coro.p.is_null() {
+        return None;
+    }
+
+    let mut svc = Pair {
+        p: std::ptr::null_mut(),
+        c: std::ptr::null_mut(),
+    };
+    let p_svc: unsafe extern "system" fn(*mut c_void, *mut Pair) =
+        std::mem::transmute(base + R_SVC);
+    p_svc(coro.p, &mut svc);
+    if svc.p.is_null() {
+        return None;
+    }
+
+    let mut ctx = Pair {
+        p: std::ptr::null_mut(),
+        c: std::ptr::null_mut(),
+    };
+    let p_msg: unsafe extern "system" fn(*mut c_void, *mut Pair) =
+        std::mem::transmute(base + R_MSGCTX);
+    p_msg(svc.p, &mut ctx);
+    if ctx.p.is_null() {
+        return None;
+    }
+    Some(ctx.p)
+}
+
+/// 用已借到的 ctx 发送一条消息（四步链的第四步）。
+unsafe fn send_one_with_ctx(base: usize, ctx: *mut c_void, message: &Message) -> bool {
     match message.kind {
-        OUT_TEXT => send_text_one(base, &message.wxid, &message.payload),
-        OUT_IMAGE => send_image_one(base, &message.wxid, &message.payload),
-        OUT_VIDEO => send_video_one(base, &message.wxid, &message.payload),
+        OUT_TEXT => send_text_with_ctx(base, ctx, &message.wxid, &message.payload),
+        OUT_IMAGE => send_image_with_ctx(base, ctx, &message.wxid, &message.payload),
+        OUT_VIDEO => send_video_with_ctx(base, ctx, &message.wxid, &message.payload),
         _ => false,
     }
 }
@@ -718,7 +767,7 @@ unsafe fn alloc_message() -> Option<(*mut u8, *mut u8)> {
     Some((obj, status))
 }
 
-unsafe fn send_text_one(base: usize, wxid: &[u8], content: &[u8]) -> bool {
+unsafe fn send_text_with_ctx(base: usize, ctx: *mut c_void, wxid: &[u8], content: &[u8]) -> bool {
     let Some((obj, status)) = alloc_message() else {
         return false;
     };
@@ -735,10 +784,10 @@ unsafe fn send_text_one(base: usize, wxid: &[u8], content: &[u8]) -> bool {
     set_str(iface.add(0xB0), wxid);
     set_str(iface.add(0x758), content);
 
-    send_object(base, obj, iface, status)
+    send_object_with_ctx(base, ctx, obj, iface, status)
 }
 
-unsafe fn send_video_one(base: usize, wxid: &[u8], path: &[u8]) -> bool {
+unsafe fn send_video_with_ctx(base: usize, ctx: *mut c_void, wxid: &[u8], path: &[u8]) -> bool {
     if !VIDCTOR_OK.load(Ordering::SeqCst) {
         return false;
     }
@@ -761,10 +810,10 @@ unsafe fn send_video_one(base: usize, wxid: &[u8], path: &[u8]) -> bool {
     let wide_path: Vec<u16> = String::from_utf8_lossy(path).encode_utf16().collect();
     set_wstr(iface.add(0x120), &wide_path);
 
-    send_object(base, obj, iface, status)
+    send_object_with_ctx(base, ctx, obj, iface, status)
 }
 
-unsafe fn send_image_one(base: usize, wxid: &[u8], path: &[u8]) -> bool {
+unsafe fn send_image_with_ctx(base: usize, ctx: *mut c_void, wxid: &[u8], path: &[u8]) -> bool {
     if !IMGCTOR_OK.load(Ordering::SeqCst) {
         return false;
     }
@@ -788,10 +837,17 @@ unsafe fn send_image_one(base: usize, wxid: &[u8], path: &[u8]) -> bool {
     let wide_path: Vec<u16> = String::from_utf8_lossy(path).encode_utf16().collect();
     set_wstr(iface.add(0x120), &wide_path);
 
-    send_object(base, obj, iface, status)
+    send_object_with_ctx(base, ctx, obj, iface, status)
 }
 
-unsafe fn send_object(base: usize, obj: *mut u8, iface: *mut u8, status: *mut u8) -> bool {
+/// 用已借到的 ctx 执行 DoSend（不再重复走四步链）。
+unsafe fn send_object_with_ctx(
+    base: usize,
+    ctx: *mut c_void,
+    obj: *mut u8,
+    iface: *mut u8,
+    status: *mut u8,
+) -> bool {
     let mut elem = [Sp {
         p: iface as *mut c_void,
         ctrl: obj as *mut c_void,
@@ -801,41 +857,9 @@ unsafe fn send_object(base: usize, obj: *mut u8, iface: *mut u8, status: *mut u8
         end: elem.as_mut_ptr().add(1),
     };
 
-    let mut coro = Pair {
-        p: std::ptr::null_mut(),
-        c: std::ptr::null_mut(),
-    };
-    let p_coro: unsafe extern "system" fn(*mut Pair) = std::mem::transmute(base + R_CORO);
-    p_coro(&mut coro);
-    if coro.p.is_null() {
-        return false;
-    }
-
-    let mut svc = Pair {
-        p: std::ptr::null_mut(),
-        c: std::ptr::null_mut(),
-    };
-    let p_svc: unsafe extern "system" fn(*mut c_void, *mut Pair) =
-        std::mem::transmute(base + R_SVC);
-    p_svc(coro.p, &mut svc);
-    if svc.p.is_null() {
-        return false;
-    }
-
-    let mut ctx = Pair {
-        p: std::ptr::null_mut(),
-        c: std::ptr::null_mut(),
-    };
-    let p_msg: unsafe extern "system" fn(*mut c_void, *mut Pair) =
-        std::mem::transmute(base + R_MSGCTX);
-    p_msg(svc.p, &mut ctx);
-    if ctx.p.is_null() {
-        return false;
-    }
-
     let p_send: unsafe extern "system" fn(*mut c_void, *mut u8, *mut SendVec, u8) =
         std::mem::transmute(base + R_SEND);
-    p_send(ctx.p, status, &mut vec, 1);
+    p_send(ctx, status, &mut vec, 1);
     STATUS0.store(*status as u32, Ordering::SeqCst);
     true
 }
