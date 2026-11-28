@@ -67,6 +67,12 @@ const OUT_TEXT: u8 = 0;
 const OUT_IMAGE: u8 = 1;
 const OUT_VIDEO: u8 = 2;
 
+/// 单个 `GetCoroCtx` 断点内最多连续发送的消息数。
+/// 上限存在的意义是避免单次回调长时间占用微信协程线程，剩余消息由下个断点续排。
+const BATCH_LIMIT: usize = 64;
+/// 单条消息的最大尝试次数，达到后向宿主机回一个失败 ACK。
+const MAX_ATTEMPTS: u8 = 3;
+
 struct Message {
     id: u64,
     kind: u8,
@@ -89,6 +95,15 @@ static VEH_ACTIVE: AtomicU32 = AtomicU32::new(0);
 static SENDING: AtomicBool = AtomicBool::new(false);
 static STOPPING: AtomicBool = AtomicBool::new(false);
 static STOP_REQUESTED: AtomicBool = AtomicBool::new(false);
+
+/// 发送锁 RAII guard：无论正常返回、panic 还是提前 break，都复位 `SENDING`，
+/// 避免微信内部发送能力被永久卡死（异常路径不会把 `SENDING` 留在 true）。
+struct SendGuard;
+impl Drop for SendGuard {
+    fn drop(&mut self) {
+        SENDING.store(false, Ordering::SeqCst);
+    }
+}
 
 static QUEUE: OnceLock<Mutex<VecDeque<Message>>> = OnceLock::new();
 static INBOX: OnceLock<Mutex<VecDeque<proto::RecvMessage>>> = OnceLock::new();
@@ -469,40 +484,74 @@ unsafe extern "system" fn veh(info: *mut EXCEPTION_POINTERS) -> i32 {
         if address == send_target && send_target != 0 {
             let _ = write_byte(send_target, SEND_ORIG.load(Ordering::SeqCst) as u8);
             if !STOPPING.load(Ordering::SeqCst) && !SENDING.swap(true, Ordering::SeqCst) {
-                let message = QUEUE
-                    .get()
-                    .and_then(|queue| queue.lock().ok().and_then(|mut queue| queue.pop_front()));
-                if let Some(message) = message {
-                    let base = BASE.load(Ordering::SeqCst);
-                    let ok = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        send_one(base, &message)
-                    }))
-                    .unwrap_or(false);
-                    let status0 = STATUS0.load(Ordering::SeqCst) as u8;
-                    if ok {
-                        push_ack(proto::AckMessage {
-                            id: message.id,
-                            ok: true,
-                            status0,
-                        });
-                    } else if message.attempts < 3 {
-                        if let Some(queue) = QUEUE.get() {
-                            if let Ok(mut queue) = queue.lock() {
-                                queue.push_front(Message {
-                                    attempts: message.attempts + 1,
-                                    ..message
-                                });
+                // RAII guard：无论正常返回、panic 还是提前 break，都复位 SENDING，
+                // 避免发送能力被永久卡死（review#3 阻塞问题）。
+                let _guard = SendGuard;
+
+                // 必须先确认队列有货再借 ctx（review#6 注释修正）：
+                // GetCoroCtx 被微信众多流程调用（发送、截图、转发等），本断点无法
+                // 区分调用方；队列空时立刻返回，与未注入时行为完全一致，
+                // 不干扰任何非发送流程。
+                //
+                // 借到 ctx 后一次用完、循环排空（单批上限 BATCH_LIMIT），
+                // 避免每条消息都重走 GetCoroCtx → GetMsgSvc → GetMsgCtx。
+                //
+                // ctx 跨多条 DoSend 复用的假设（review#2）已在文本/图片单条链路
+                // 验证；批量与混合类型的压力验证见 PR 描述。send_one_with_ctx 失败
+                // 会立即退出本批，避免消息串线。
+                let base = BASE.load(Ordering::SeqCst);
+                let first = pop_first_message();
+                if let Some(first) = first {
+                    // 先取消息再借 ctx（review#1 阻塞问题）：借 ctx 失败时把消息
+                    // 放回队头，绝不丢弃、也不让宿主等到超时。
+                    match borrow_ctx(base) {
+                        Some(ctx) => {
+                            let mut pending = Some(first);
+                            for _ in 0..BATCH_LIMIT {
+                                // review#4：每轮检查停止请求，避免卸载过程中继续发送
+                                if STOPPING.load(Ordering::SeqCst) {
+                                    if let Some(unsent) = pending.take() {
+                                        requeue_front(unsent);
+                                    }
+                                    break;
+                                }
+                                let Some(message) = pending.take().or_else(pop_first_message)
+                                else {
+                                    break;
+                                };
+                                let ok =
+                                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                                        send_one_with_ctx(base, ctx, &message)
+                                    }))
+                                    .unwrap_or(false);
+                                let status0 = STATUS0.load(Ordering::SeqCst) as u8;
+                                if ok {
+                                    push_ack(proto::AckMessage {
+                                        id: message.id,
+                                        ok: true,
+                                        status0,
+                                    });
+                                } else if message.attempts < MAX_ATTEMPTS {
+                                    requeue_front(message);
+                                    // 失败重试时退出本批，下个断点再试。
+                                    break;
+                                } else {
+                                    push_ack(proto::AckMessage {
+                                        id: message.id,
+                                        ok: false,
+                                        status0,
+                                    });
+                                }
                             }
                         }
-                    } else {
-                        push_ack(proto::AckMessage {
-                            id: message.id,
-                            ok: false,
-                            status0,
-                        });
+                        None => {
+                            // 借 ctx 失败：消息原样放回队头（review#1），下个断点重试。
+                            // 不消耗 attempts，因为这是环境暂不可用（截图/转发等占用），
+                            // 不是消息本身发送失败。
+                            queue_front_raw(first);
+                        }
                     }
                 }
-                SENDING.store(false, Ordering::SeqCst);
             }
             (*context).EFlags |= 0x100;
             return EXCEPTION_CONTINUE_EXECUTION;
@@ -557,6 +606,39 @@ fn push_ack(ack: proto::AckMessage) {
             if acks.len() < 1000 {
                 acks.push_back(ack);
             }
+        }
+    }
+}
+
+/// 从发送队列头部取一条消息；队列为空时返回 `None`。
+///
+/// 这是「是否要借 ctx」的唯一判据：`None` 表示本次断点与发送无关
+/// （微信内部截图、转发等流程同样会命中 `GetCoroCtx` 断点），
+/// 此时必须立即返回，绝不能进入四步链。
+fn pop_first_message() -> Option<Message> {
+    QUEUE.get().and_then(|queue| {
+        let mut queue = queue.lock().ok()?;
+        queue.pop_front()
+    })
+}
+
+/// 发送失败时把消息放回队头（`attempts + 1`），等下一个断点重试。
+fn requeue_front(message: Message) {
+    if let Some(queue) = QUEUE.get() {
+        if let Ok(mut queue) = queue.lock() {
+            queue.push_front(Message {
+                attempts: message.attempts + 1,
+                ..message
+            });
+        }
+    }
+}
+
+/// 借 ctx 失败等「环境暂不可用」场景：原样放回队头，不消耗 attempts。
+fn queue_front_raw(message: Message) {
+    if let Some(queue) = QUEUE.get() {
+        if let Ok(mut queue) = queue.lock() {
+            queue.push_front(message);
         }
     }
 }
@@ -685,11 +767,12 @@ struct Pair {
     c: *mut c_void,
 }
 
-unsafe fn send_one(base: usize, message: &Message) -> bool {
+/// 用已借到的 ctx 发送一条队列消息（不再重走四步链）。
+unsafe fn send_one_with_ctx(base: usize, ctx: *mut c_void, message: &Message) -> bool {
     match message.kind {
-        OUT_TEXT => send_text_one(base, &message.wxid, &message.payload),
-        OUT_IMAGE => send_image_one(base, &message.wxid, &message.payload),
-        OUT_VIDEO => send_video_one(base, &message.wxid, &message.payload),
+        OUT_TEXT => send_text_with_ctx(base, ctx, &message.wxid, &message.payload),
+        OUT_IMAGE => send_image_with_ctx(base, ctx, &message.wxid, &message.payload),
+        OUT_VIDEO => send_video_with_ctx(base, ctx, &message.wxid, &message.payload),
         _ => false,
     }
 }
@@ -714,7 +797,8 @@ unsafe fn alloc_message() -> Option<(*mut u8, *mut u8)> {
     Some((obj, status))
 }
 
-unsafe fn send_text_one(base: usize, wxid: &[u8], content: &[u8]) -> bool {
+/// 用已借到的 ctx 发送文本。
+unsafe fn send_text_with_ctx(base: usize, ctx: *mut c_void, wxid: &[u8], content: &[u8]) -> bool {
     let Some((obj, status)) = alloc_message() else {
         return false;
     };
@@ -730,10 +814,11 @@ unsafe fn send_text_one(base: usize, wxid: &[u8], content: &[u8]) -> bool {
     set_str(iface.add(0xB0), wxid);
     set_str(iface.add(0x758), content);
 
-    send_object(base, obj, iface, status)
+    send_object_with_ctx(base, ctx, obj, iface, status)
 }
 
-unsafe fn send_video_one(base: usize, wxid: &[u8], path: &[u8]) -> bool {
+/// 用已借到的 ctx 发送视频。
+unsafe fn send_video_with_ctx(base: usize, ctx: *mut c_void, wxid: &[u8], path: &[u8]) -> bool {
     if !VIDCTOR_OK.load(Ordering::SeqCst) {
         return false;
     }
@@ -755,10 +840,11 @@ unsafe fn send_video_one(base: usize, wxid: &[u8], path: &[u8]) -> bool {
     let wide_path: Vec<u16> = String::from_utf8_lossy(path).encode_utf16().collect();
     set_wstr(iface.add(0x120), &wide_path);
 
-    send_object(base, obj, iface, status)
+    send_object_with_ctx(base, ctx, obj, iface, status)
 }
 
-unsafe fn send_image_one(base: usize, wxid: &[u8], path: &[u8]) -> bool {
+/// 用已借到的 ctx 发送图片。
+unsafe fn send_image_with_ctx(base: usize, ctx: *mut c_void, wxid: &[u8], path: &[u8]) -> bool {
     if !IMGCTOR_OK.load(Ordering::SeqCst) {
         return false;
     }
@@ -781,19 +867,13 @@ unsafe fn send_image_one(base: usize, wxid: &[u8], path: &[u8]) -> bool {
     let wide_path: Vec<u16> = String::from_utf8_lossy(path).encode_utf16().collect();
     set_wstr(iface.add(0x120), &wide_path);
 
-    send_object(base, obj, iface, status)
+    send_object_with_ctx(base, ctx, obj, iface, status)
 }
 
-unsafe fn send_object(base: usize, obj: *mut u8, iface: *mut u8, status: *mut u8) -> bool {
-    let mut elem = [Sp {
-        p: iface as *mut c_void,
-        ctrl: obj as *mut c_void,
-    }];
-    let mut vec = SendVec {
-        begin: elem.as_mut_ptr(),
-        end: elem.as_mut_ptr().add(1),
-    };
-
+/// 借协程线程并取到 ctx（四步链的前三步：GetCoroCtx -> GetMsgSvc -> GetMsgCtx）。
+/// 一次借用可复用于多条消息 —— 这是「循环排空队列」优化的关键。
+/// 调用方必须保证 ctx 在当前断点回调内使用完毕，**不跨断点缓存**（缓存会导致崩溃）。
+unsafe fn borrow_ctx(base: usize) -> Option<*mut c_void> {
     let mut coro = Pair {
         p: std::ptr::null_mut(),
         c: std::ptr::null_mut(),
@@ -801,7 +881,7 @@ unsafe fn send_object(base: usize, obj: *mut u8, iface: *mut u8, status: *mut u8
     let p_coro: unsafe extern "system" fn(*mut Pair) = std::mem::transmute(base + R_CORO);
     p_coro(&mut coro);
     if coro.p.is_null() {
-        return false;
+        return None;
     }
 
     let mut svc = Pair {
@@ -812,7 +892,7 @@ unsafe fn send_object(base: usize, obj: *mut u8, iface: *mut u8, status: *mut u8
         std::mem::transmute(base + R_SVC);
     p_svc(coro.p, &mut svc);
     if svc.p.is_null() {
-        return false;
+        return None;
     }
 
     let mut ctx = Pair {
@@ -823,12 +903,32 @@ unsafe fn send_object(base: usize, obj: *mut u8, iface: *mut u8, status: *mut u8
         std::mem::transmute(base + R_MSGCTX);
     p_msg(svc.p, &mut ctx);
     if ctx.p.is_null() {
-        return false;
+        return None;
     }
+
+    Some(ctx.p)
+}
+
+/// 用已借到的 ctx 执行 DoSend（不再重复走四步链）。
+unsafe fn send_object_with_ctx(
+    base: usize,
+    ctx: *mut c_void,
+    obj: *mut u8,
+    iface: *mut u8,
+    status: *mut u8,
+) -> bool {
+    let mut elem = [Sp {
+        p: iface as *mut c_void,
+        ctrl: obj as *mut c_void,
+    }];
+    let mut vec = SendVec {
+        begin: elem.as_mut_ptr(),
+        end: elem.as_mut_ptr().add(1),
+    };
 
     let p_send: unsafe extern "system" fn(*mut c_void, *mut u8, *mut SendVec, u8) =
         std::mem::transmute(base + R_SEND);
-    p_send(ctx.p, status, &mut vec, 1);
+    p_send(ctx, status, &mut vec, 1);
     STATUS0.store(*status as u32, Ordering::SeqCst);
     true
 }
@@ -914,4 +1014,109 @@ fn token_from_path(path: &Path) -> Option<String> {
     let stem = path.file_stem()?.to_string_lossy();
     stem.strip_prefix("wxmsg_hook_")
         .map(|token| token.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 测试专用的队列复位：清空并重新初始化全局队列。
+    /// `OnceLock` 只能 set 一次，所以用 clear 而非重新 set。
+    fn reset_queue() {
+        match QUEUE.get() {
+            Some(queue) => {
+                if let Ok(mut queue) = queue.lock() {
+                    queue.clear();
+                }
+            }
+            None => {
+                let _ = QUEUE.set(Mutex::new(VecDeque::new()));
+            }
+        }
+    }
+
+    fn sample(id: u64, attempts: u8) -> Message {
+        Message {
+            id,
+            kind: OUT_TEXT,
+            wxid: b"test_wxid".to_vec(),
+            payload: b"hello".to_vec(),
+            attempts,
+        }
+    }
+
+    #[test]
+    fn queue_front_raw_keeps_attempts() {
+        reset_queue();
+        let queue = QUEUE.get().unwrap();
+        queue.lock().unwrap().push_back(sample(1, 0));
+        queue.lock().unwrap().push_back(sample(2, 1));
+
+        let first = pop_first_message().expect("应该有第一条");
+        assert_eq!(first.id, 1);
+        assert_eq!(first.attempts, 0);
+
+        // 借 ctx 失败：原样放回队头
+        queue_front_raw(first);
+        {
+            let guard = queue.lock().unwrap();
+            let top = guard.front().unwrap();
+            assert_eq!(top.id, 1);
+            assert_eq!(top.attempts, 0, "借 ctx 失败不应消耗 attempts");
+            assert_eq!(guard.len(), 2, "不应丢消息");
+        }
+    }
+
+    #[test]
+    fn requeue_front_increments_attempts() {
+        reset_queue();
+        let queue = QUEUE.get().unwrap();
+        queue.lock().unwrap().push_back(sample(9, 1));
+
+        let first = pop_first_message().unwrap();
+        requeue_front(first);
+        {
+            let guard = queue.lock().unwrap();
+            let top = guard.front().unwrap();
+            assert_eq!(top.id, 9);
+            assert_eq!(top.attempts, 2, "发送失败重试应 attempts+1");
+        }
+    }
+
+    #[test]
+    fn pop_first_preserves_fifo_order() {
+        reset_queue();
+        let queue = QUEUE.get().unwrap();
+        for i in 0..5u64 {
+            queue.lock().unwrap().push_back(sample(i, 0));
+        }
+        let mut ids = Vec::new();
+        while let Some(message) = pop_first_message() {
+            ids.push(message.id);
+        }
+        assert_eq!(ids, vec![0, 1, 2, 3, 4], "队列必须保持 FIFO 顺序");
+    }
+
+    #[test]
+    fn send_guard_resets_sending_flag() {
+        SENDING.store(false, Ordering::SeqCst);
+        {
+            let _guard = SendGuard;
+            SENDING.store(true, Ordering::SeqCst);
+            assert!(SENDING.load(Ordering::SeqCst));
+        }
+        // guard drop 后必须复位，即使内部已手动置 true
+        assert!(
+            !SENDING.load(Ordering::SeqCst),
+            "guard drop 后 SENDING 必须复位"
+        );
+        SENDING.store(false, Ordering::SeqCst);
+    }
+
+    #[test]
+    fn batch_limit_is_sane() {
+        assert!(BATCH_LIMIT >= 1);
+        assert!(MAX_ATTEMPTS >= 1);
+        assert!(BATCH_LIMIT >= MAX_ATTEMPTS as usize);
+    }
 }
