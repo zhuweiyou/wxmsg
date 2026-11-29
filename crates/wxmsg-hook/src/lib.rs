@@ -95,11 +95,7 @@ static INBOX: OnceLock<Mutex<VecDeque<proto::RecvMessage>>> = OnceLock::new();
 static ACKS: OnceLock<Mutex<VecDeque<proto::AckMessage>>> = OnceLock::new();
 
 #[no_mangle]
-pub unsafe extern "system" fn DllMain(
-    hinst: HMODULE,
-    reason: u32,
-    _reserved: *mut c_void,
-) -> BOOL {
+pub unsafe extern "system" fn DllMain(hinst: HMODULE, reason: u32, _reserved: *mut c_void) -> BOOL {
     if reason == 1 {
         HINST.store(hinst as usize, Ordering::SeqCst);
         let _ = DisableThreadLibraryCalls(hinst);
@@ -213,7 +209,12 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
 
     let veh = AddVectoredExceptionHandler(1, Some(veh));
     if veh.is_null() {
-        fail_and_unload(recv_pipe, send_pipe, "AddVectoredExceptionHandler failed", hinst);
+        fail_and_unload(
+            recv_pipe,
+            send_pipe,
+            "AddVectoredExceptionHandler failed",
+            hinst,
+        );
     }
     if !write_byte(send_target, 0xCC) || !write_byte(recv_target, 0xCC) {
         write_byte(send_target, send_orig);
@@ -468,12 +469,9 @@ unsafe extern "system" fn veh(info: *mut EXCEPTION_POINTERS) -> i32 {
         if address == send_target && send_target != 0 {
             let _ = write_byte(send_target, SEND_ORIG.load(Ordering::SeqCst) as u8);
             if !STOPPING.load(Ordering::SeqCst) && !SENDING.swap(true, Ordering::SeqCst) {
-                let message = QUEUE.get().and_then(|queue| {
-                    queue
-                        .lock()
-                        .ok()
-                        .and_then(|mut queue| queue.pop_front())
-                });
+                let message = QUEUE
+                    .get()
+                    .and_then(|queue| queue.lock().ok().and_then(|mut queue| queue.pop_front()));
                 if let Some(message) = message {
                     let base = BASE.load(Ordering::SeqCst);
                     let ok = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -537,14 +535,12 @@ unsafe extern "system" fn veh(info: *mut EXCEPTION_POINTERS) -> i32 {
             let send_target = SEND_TARGET.load(Ordering::SeqCst);
             let recv_target = RECV_TARGET.load(Ordering::SeqCst);
             if send_target != 0
-                && unsafe { *(send_target as *const u8) }
-                    == SEND_ORIG.load(Ordering::SeqCst) as u8
+                && unsafe { *(send_target as *const u8) } == SEND_ORIG.load(Ordering::SeqCst) as u8
             {
                 let _ = write_byte(send_target, 0xCC);
             }
             if recv_target != 0
-                && unsafe { *(recv_target as *const u8) }
-                    == RECV_ORIG.load(Ordering::SeqCst) as u8
+                && unsafe { *(recv_target as *const u8) } == RECV_ORIG.load(Ordering::SeqCst) as u8
             {
                 let _ = write_byte(recv_target, 0xCC);
             }
@@ -726,8 +722,7 @@ unsafe fn send_text_one(base: usize, wxid: &[u8], content: &[u8]) -> bool {
     *(obj.add(0x08) as *mut u32) = 10;
     *(obj.add(0x0C) as *mut u32) = 1;
 
-    let ctor: unsafe extern "system" fn(*mut u8) -> *mut u8 =
-        std::mem::transmute(base + CTOR_RVA);
+    let ctor: unsafe extern "system" fn(*mut u8) -> *mut u8 = std::mem::transmute(base + CTOR_RVA);
     ctor(iface);
 
     *(iface.add(0x118) as *mut i32) = 1;
@@ -750,8 +745,7 @@ unsafe fn send_video_one(base: usize, wxid: &[u8], path: &[u8]) -> bool {
     *(obj.add(0x08) as *mut u32) = 10;
     *(obj.add(0x0C) as *mut u32) = 1;
 
-    let ctor: unsafe extern "system" fn(*mut u8) -> *mut u8 =
-        std::mem::transmute(base + R_VIDCTOR);
+    let ctor: unsafe extern "system" fn(*mut u8) -> *mut u8 = std::mem::transmute(base + R_VIDCTOR);
     ctor(iface);
 
     *(iface.add(0x9C) as *mut u32) = 1;
@@ -776,8 +770,7 @@ unsafe fn send_image_one(base: usize, wxid: &[u8], path: &[u8]) -> bool {
     *(obj.add(0x08) as *mut u32) = 10;
     *(obj.add(0x0C) as *mut u32) = 1;
 
-    let ctor: unsafe extern "system" fn(*mut u8) -> *mut u8 =
-        std::mem::transmute(base + R_IMGCTOR);
+    let ctor: unsafe extern "system" fn(*mut u8) -> *mut u8 = std::mem::transmute(base + R_IMGCTOR);
     ctor(iface);
 
     // 真实 UI 图片对象：iface+0x9C=1，iface+0x118=3，路径字段是 std::wstring。
@@ -919,5 +912,6 @@ fn module_path(module: HMODULE) -> Option<PathBuf> {
 
 fn token_from_path(path: &Path) -> Option<String> {
     let stem = path.file_stem()?.to_string_lossy();
-    stem.strip_prefix("wxmsg_hook_").map(|token| token.to_string())
+    stem.strip_prefix("wxmsg_hook_")
+        .map(|token| token.to_string())
 }

@@ -81,9 +81,7 @@ pub struct AckMessage {
 }
 
 pub fn encode_send(message: &SendMessage) -> Vec<u8> {
-    let mut payload = Vec::with_capacity(
-        8 + 4 + 4 + message.wxid.len() + message.content.len(),
-    );
+    let mut payload = Vec::with_capacity(8 + 4 + 4 + message.wxid.len() + message.content.len());
     put_u64(&mut payload, message.id);
     put_u32(&mut payload, message.wxid.len() as u32);
     put_u32(&mut payload, message.content.len() as u32);
@@ -102,11 +100,7 @@ pub fn decode_send(payload: &[u8]) -> Option<SendMessage> {
     }
     let wxid = reader.bytes(wxid_len)?.to_vec();
     let content = reader.bytes(content_len)?.to_vec();
-    Some(SendMessage {
-        id,
-        wxid,
-        content,
-    })
+    Some(SendMessage { id, wxid, content })
 }
 
 pub fn encode_send_image(message: &SendImageMessage) -> Vec<u8> {
@@ -156,9 +150,8 @@ pub fn decode_send_video(payload: &[u8]) -> Option<SendVideoMessage> {
 }
 
 pub fn encode_recv(message: &RecvMessage) -> Vec<u8> {
-    let mut payload = Vec::with_capacity(
-        4 + 8 + 8 + 4 + 4 + message.from.len() + message.content.len(),
-    );
+    let mut payload =
+        Vec::with_capacity(4 + 8 + 8 + 4 + 4 + message.from.len() + message.content.len());
     put_u32(&mut payload, message.msg_type as u32);
     put_u64(&mut payload, message.timestamp);
     put_u64(&mut payload, message.msg_id);

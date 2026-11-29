@@ -419,7 +419,10 @@ fn parse_json<T: DeserializeOwned>(payload: Result<Json<T>, JsonRejection>) -> R
         Ok(Json(value)) => Ok(value),
         Err(rejection) => {
             let status = rejection.status().as_u16();
-            Err(error_response(status, format!("请求 JSON 无效: {rejection}")))
+            Err(error_response(
+                status,
+                format!("请求 JSON 无效: {rejection}"),
+            ))
         }
     }
 }
@@ -565,7 +568,10 @@ mod tests {
     use tower::ServiceExt;
 
     fn test_app(token: Option<&str>) -> Router {
-        build_router(Arc::new(AppState::new(token.map(str::to_string), Vec::new())))
+        build_router(Arc::new(AppState::new(
+            token.map(str::to_string),
+            Vec::new(),
+        )))
     }
 
     async fn body_json(response: Response) -> Value {
