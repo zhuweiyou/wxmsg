@@ -2,6 +2,8 @@
 
 > **状态说明（当前仓库）**：`send_xml` / `send_refer_text` 的假实现已从代码、demo 与 HTTP 接口中移除；本文仅作为后续真实实现的逆向资料保留，下面提到的文件、接口与命令均为移除前的历史状态。
 
+> 4.2.0.53 的开源参考与参数构造调研见 [xml-appmsg-send-research.md](xml-appmsg-send-research.md)。
+
 > 目标：在 `wxmsg` 内实现
 > - `send_xml(to_wxid, xml)`
 > - `send_refer_text(message, self_wxid, to_wxid, text)`

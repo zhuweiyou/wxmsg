@@ -109,6 +109,8 @@ pub struct Config {
 
 Hook 细节见 `docs/appmsg-send-port.md` 和 `docs/frida-message-capture.md`。
 
+send_xml / 引用回复 / 小程序卡片的开源参考与参数构造见 `docs/xml-appmsg-send-research.md`。
+
 ## 已移除的假实现
 
 `send_xml` 和 `send_refer_text` 在 4.2.0.53 上并没有接通 appmsg 发送通道，已从 `wxmsg`、`wxmsg-proto`、`wxmsg-hook`、demo 和 HTTP 接口中移除。`docs/appmsg-send-port.md` 仅作为后续实现真实 appmsg 的逆向资料保留。
