@@ -115,9 +115,8 @@ impl HttpServer {
         let token = config.token.clone();
         let host = config.host.clone();
         let port = config.port;
-        let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel::<
-            Result<(SocketAddr, Arc<server::AppState>), String>,
-        >(1);
+        let (ready_tx, ready_rx) =
+            std::sync::mpsc::sync_channel::<Result<(SocketAddr, Arc<server::AppState>), String>>(1);
         let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
 
         let join = std::thread::Builder::new()
@@ -129,9 +128,10 @@ impl HttpServer {
                         .build()
                         .map_err(|error| format!("创建 tokio 运行时失败: {error}"))?;
                     runtime.block_on(async move {
-                        let listener = tokio::net::TcpListener::bind((host.as_str(), port))
-                            .await
-                            .map_err(|error| format!("监听 {host}:{port} 失败: {error}"))?;
+                        let listener =
+                            tokio::net::TcpListener::bind((host.as_str(), port))
+                                .await
+                                .map_err(|error| format!("监听 {host}:{port} 失败: {error}"))?;
                         let addr = listener
                             .local_addr()
                             .map_err(|error| format!("读取监听地址失败: {error}"))?;
