@@ -146,3 +146,16 @@ GET  /self/profile
 - 千寻 hook_dump 里**有现成的** `getMemberList`、`getMemberNick`、`queryObj`、`queryGroup`，可直接作为行为参考。
 - `WechatHook4.1.10.27` 里**有现成的** `GetContacts` / `GetContact` / `GetSelfProfile` SQLite 实现，但只覆盖联系人，不覆盖群成员。
 - 所以“给群 ID 拿群成员列表”优先逆向 hook_dump 的 `0x7338ED40`；“按 wxid 拿头像昵称”可以直接复用 Contact 表 SQLite 路线；“群昵称”对应 `0x7338F9B0`。
+
+## 7. 接口收敛
+
+按项目约定不使用子路由，统一使用下划线命名：
+
+`	ext
+GET /get_self_profile
+GET /get_contacts
+GET /get_contact?wxid=...
+GET /get_group_members?room_wxid=...
+`
+
+测试群：50346611094@chatroom。
