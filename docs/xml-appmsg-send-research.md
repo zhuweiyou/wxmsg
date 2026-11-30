@@ -289,3 +289,157 @@ GetContext (RVA 0x47220)
 - `aixed/WeChat-Hook` 和 `Sapphire291` 的 `wx_send_xml.cpp` 属于旧 native 对象拼装路径；`mosheng` 的笔记明确记录过该路径在异步网络线程序列化时崩溃，不建议作为主线。
 - `WeRC` 的消息卡片代码只用于**接收展示解析**，不能作为发送实现；引用回复才是可参考的发送代码。
 - 千寻 Pro / `daenmax/qxpro-doc` 的 `sendXml`/`sendReferText` 可作为接口行为参考，但没有公开源码。
+
+## 8. 4.2.0.53 实际还原记录（2026-11-30）
+
+以下是直接从 `hook_dump.dll`（千寻 Pro `2.0.8.2` / `DaenWxHook 4.2.0.53` dump）还原出的发送链，地址均相对 `Weixin.dll`：
+
+### 8.1 `appmsg_send` 到通用 CGI
+
+```text
+appmsg_send（hook_dump RVA 0xBE6A0）
+  -> 构造 AppMsg / BaseRequest / SendAppMsgRequest protobuf
+  -> 调用 cgi_send（hook_dump RVA 0xC3C50）
+```
+
+`cgi_send` 的任务构造顺序（hook 内部实现，4.2.0.53）：
+
+```text
+task = WxNew(0x140)
+task_info = WxNew(0x50)（填 cgi id 0xDE、endpoint、len=32、cap=47）
+TaskCtor(task, task_info)（Weixin.dll RVA 0x70C34E0）
+task 的 16 槽 vtable 覆盖为：
+  [0] 0x73364620（dtor，mov rax,rcx; ret）
+  [1] 0x733F3470（serialize）
+  [2] 0x733F3090（response）
+  [3..15] 0x733AADE0（千寻内部公共槽）
+task + 0x98 = task + 0xA8，task + 0xA8 = callback vtable（6 槽，
+  0x733F4AD0 / 0x73334B00 / 0x73352BD0 各两份）
+NetMgr = *(*)(Weixin.dll + 0xBB6B788) + 0x2C8
+manager->vtable[0x28](manager, task) 下发
+```
+
+补充核对结果：
+
+- `0x733AADE0` 就是 `mov eax,1; ret`，所以 task vtable `[3..15]` 是返回 1 的公共槽。
+- `0x73364620` 是 `mov rax,rcx; ret`，即无操作析构。
+- callback vtable 的 `0x73334B00` 是 `xor al,al; ret`（返回 0），`0x73352BD0` 是 `ret 0`。
+- `0x733AA550(task, base, path)` 内部依次调用 `base+0xD3D8B0` 和 `base+0xD3DC50(context, [task+8], path)`，属于 task 的 URL/上下文设置；不是 PB 写入。
+- `0x733F3470`（serialize 槽）从 hook 的 pending 表按 task 指针取预序列化字节，直接写 holder 结构：`[holder] -> buffer`，`buffer+0x0C/0x14` 写长度；不是调用 `holder_write`。
+
+注意：以上是 **hook_dump 4.2.0.53** 的布局，不能套用 mosheng 4.1.10.27 的“6 槽 vtable + task+208 cbHolder”布局。
+
+### 8.2 4.2.0.53 关键 RVA
+
+| 符号 | RVA |
+|---|---:|
+| `WxNew` | `0x776931C` |
+| `TaskCtor`（appmsg task） | `0x70C34E0` |
+| `holder_write`（4.1.10.27 旧值，**4.2.0.53 不适用**） | `0x68F910` |
+| `holder_size`（4.1.10.27 旧值，**4.2.0.53 不适用**） | `0x68F980` |
+| `holder_data`（4.1.10.27 旧值，**4.2.0.53 不适用**） | `0x68F950` |
+| NetMgr 全局指针槽 | `Weixin.dll + 0xBB6B788` |
+| NetMgr 字段 | `+0x2C8` |
+| NetMgr 下发槽 | `vtable + 0x28` |
+| `SendAppMsgRequest` vtable（真实对象样例） | `0x9BC87A8`（rdata 附近） |
+
+### 8.3 真实 `SendAppMsgRequest` 的 protobuf 结构（从真实引用回复抓取）
+
+外层：
+
+```text
+field 1 = BaseRequest（68 字节，含 UIN / DeviceId / 设备类型等会话字段）
+field 2 = AppMsg
+field 5 = 空字符串
+field 9 = 0
+field 10 = 0
+field 11 = 2
+```
+
+AppMsg：
+
+```text
+field 1  = fromusername（真实 wxid_xxx）
+field 2  = 空字符串
+field 3  = 0
+field 4  = tousername
+field 5  = type（引用回复为 57；小程序卡片 XML 内 type 为 33，外层值需实测）
+field 6  = XML（只放 <appmsg>...</appmsg>，不要再套 <msg>）
+field 7  = timestamp（秒）
+field 8  = clientmsgid
+field 10 = 1
+field 12 = <msgsource><bizflag>0</bizflag></msgsource>
+field 13/14/15 = 空字符串
+```
+
+BaseRequest 不能使用简化版（否则服务器 `ret=-2`）；必须使用当前登录会话的真实 BaseRequest 字节。hook_dump 内部有 `BaseRequest` 缓存，需在运行时从微信自己的请求缓存或首次真实 CGI 请求中捕获。
+
+## 9. REA/Ghidra 反编译结果（hook_dump 4.2.0.53）
+
+用 `rea decompile` 对 `hook_dump.dll` 的 `.text` 切片做 Ghidra 反编译，结果保存在 `target/refs/slices/`（gitignored）：
+
+- `cgi_send_pe2.c`：`0x733F3C50` 通用 CGI 下发
+- `appmsg_send.c`：`0x733EE6A0` 文本/XML appmsg 发送
+- `appmsg_build.c`：`0x733EDF40` AppMsg protobuf 构造
+- `task_serialize.c`：`0x733F3470` task serialize 槽
+- `task_response.c`：`0x733F3090` task response 槽
+
+已确认的 `cgi_send` 伪代码流程：
+
+```text
+task      = WxNew(0x140)
+task_info = WxNew(0x50)
+TaskCtor(task, task_info)
+task->vtable = &DAT_7ffa73dfcef0      // 16 槽
+task+0x98 = task+0xA8
+task+0xA8 = &DAT_7ffa73dfcf70         // callback vtable
+task+0xB0..+0xF0 = 0
+task->prepare_context(task, base, path)   // 0x733AA550
+manager->dispatch(manager, task, &status) // 0x733A5B70 -> vtable[0x28]
+```
+
+`0x733AA550` 的伪代码只有三行：
+
+```text
+context = (*(base+0xD3D8B0))()
+if context != 0:
+    (*(base+0xD3DC50))(context, *(u32*)(task+8), path)
+```
+
+callback vtable 的 `0x733F4AD0` 伪代码确认是复制构造：复制 0x50 字节，并把 dst 的
+vtable 写回 `0x73DFCF70`；不是析构。
+
+`task_info` 的真实字段（伪代码）：
+
+```text
++0x00 u32 = cgi_type (0xDE)
++0x0C u32 = 1
++0x10 u32 = cgi_type
++0x14 u32 = 0
++0x18 ptr = endpoint string
++0x28 u64 = endpoint length (32)
++0x30 u64 = 0x2F (47)
++0x38 u8  = 0
+```
+
+`appmsg_send` 的真实顺序：
+
+```text
+0x733EDF40 -> 构造 AppMsg protobuf
+0x733EE3B0 -> 与 BaseRequest 包装为 SendAppMsgRequest
+0x733F3C50 -> cgi_send(0xDE, "/cgi-bin/micromsg-bin/sendappmsg", request, 15000)
+```
+
+`task_serialize` 的真实 holder 写法：
+
+```text
+buffer = *holder
+if buffer:
+  buffer->data (offset 0) = allocated_copy
+  buffer->len  (offset 0x0C) = n
+  buffer->cap  (offset 0x14) = n
+```
+
+这确认了不能走原生 task serialize，必须在 vtable slot[1] 用我们自己的实现写 holder。
+
+

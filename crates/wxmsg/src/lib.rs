@@ -260,6 +260,128 @@ pub fn send_video<P: AsRef<Path>>(wxid: &str, path: P) -> Result<SendTicket> {
     })
 }
 
+/// 发送原始 appmsg XML（小程序卡片、链接卡片、引用回复等）。
+///
+/// `from_wxid` 会从 `WXMSG_SELF_WXID` 或 `%USERPROFILE%\\xwechat_files`
+/// 最近登录的账号目录解析。
+pub fn send_xml(wxid: &str, xml: &str) -> Result<SendTicket> {
+    let from_wxid = resolve_self_wxid()?;
+    send_xml_with_from(wxid, &from_wxid, xml)
+}
+
+/// 发送原始 appmsg XML，显式指定当前登录账号的真实 wxid。
+pub fn send_xml_with_from(wxid: &str, from_wxid: &str, xml: &str) -> Result<SendTicket> {
+    validate_wxid(wxid)?;
+    validate_wxid(from_wxid)?;
+    if xml.trim().is_empty() {
+        return Err("xml 不能为空".to_string());
+    }
+    if xml.len() > 1_000_000 {
+        return Err("xml 过长".to_string());
+    }
+    let wxid = wxid.to_string();
+    let from_wxid = from_wxid.to_string();
+    let xml = xml.to_string();
+    enqueue(move |id| {
+        proto::encode_send_xml(&proto::SendXmlMessage {
+            id,
+            wxid: wxid.into_bytes(),
+            from_wxid: from_wxid.into_bytes(),
+            xml: xml.into_bytes(),
+        })
+    })
+}
+
+/// 引用回复文本。`self_wxid` 填当前登录微信的真实 wxid，`to_wxid` 是聊天对象/群 id。
+pub fn send_refer_text(
+    message: &Message,
+    self_wxid: &str,
+    to_wxid: &str,
+    text: &str,
+) -> Result<SendTicket> {
+    validate_wxid(self_wxid)?;
+    validate_wxid(to_wxid)?;
+    if text.trim().is_empty() {
+        return Err("回复内容不能为空".to_string());
+    }
+    let fromusr = if to_wxid.ends_with("@chatroom") {
+        to_wxid
+    } else {
+        message.from.as_str()
+    };
+    let msgsource = "<msgsource><alnode><fr>1</fr></alnode></msgsource>";
+    let xml = format!(
+        "<msg><appmsg appid=\"\" sdkver=\"0\"><title>{}</title><des></des><action></action><type>57</type><showtype>0</showtype><soundtype>0</soundtype><mediatagname></mediatagname><messageext></messageext><messageaction></messageaction><content></content><contentattr>0</contentattr><url></url><lowurl></lowurl><dataurl></dataurl><lowdataurl></lowdataurl><songalbumurl></songalbumurl><songlyric></songlyric><template_id></template_id><appattach><totallen>0</totallen><attachid></attachid><emoticonmd5></emoticonmd5><fileext></fileext><aeskey></aeskey></appattach><extinfo></extinfo><sourceusername></sourceusername><sourcedisplayname></sourcedisplayname><thumburl></thumburl><md5></md5><statextstr></statextstr><refermsg><content>{}</content><createtime>{}</createtime><displayname></displayname><fromusr>{}</fromusr><svrid>{}</svrid><msgsource>{}</msgsource><type>{}</type><chatusr>{}</chatusr></refermsg></appmsg><fromusername>{}</fromusername><appinfo><version>0</version><appname></appname><isforceupdate>0</isforceupdate></appinfo></msg>",
+        xml_escape(text),
+        xml_escape(&message.content),
+        message.timestamp,
+        xml_escape(fromusr),
+        message.msg_id,
+        xml_escape(msgsource),
+        message.msg_type,
+        xml_escape(&message.from),
+        xml_escape(self_wxid)
+    );
+    send_xml_with_from(to_wxid, self_wxid, &xml)
+}
+
+fn xml_escape(value: &str) -> String {
+    value
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&apos;")
+}
+
+fn resolve_self_wxid() -> Result<String> {
+    if let Ok(value) = std::env::var("WXMSG_SELF_WXID") {
+        let value = value.trim();
+        if !value.is_empty() {
+            return Ok(value.to_string());
+        }
+    }
+
+    let home = std::env::var_os("USERPROFILE")
+        .map(PathBuf::from)
+        .ok_or_else(|| "无法读取 USERPROFILE，无法解析当前微信 wxid".to_string())?;
+    let root = home.join("xwechat_files");
+    let entries = fs::read_dir(&root)
+        .map_err(|error| format!("读取微信数据目录失败 {}: {error}", root.display()))?;
+
+    let mut best: Option<(SystemTime, String)> = None;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let Some(name) = path.file_name().and_then(|value| value.to_str()) else {
+            continue;
+        };
+        if !name.starts_with("wxid_") {
+            continue;
+        }
+        let wxid = match name.rfind('_') {
+            Some(index) if index > "wxid_".len() => &name[..index],
+            _ => name,
+        };
+        let modified = entry
+            .metadata()
+            .and_then(|metadata| metadata.modified())
+            .unwrap_or(UNIX_EPOCH);
+        if best
+            .as_ref()
+            .map(|(time, _)| modified > *time)
+            .unwrap_or(true)
+        {
+            best = Some((modified, wxid.to_string()));
+        }
+    }
+
+    best.map(|(_, wxid)| wxid)
+        .ok_or_else(|| "没有在 xwechat_files 下找到 wxid_ 账号目录".to_string())
+}
+
 fn checked_local_path<'a>(path: &'a Path, kind: &str) -> Result<&'a str> {
     if path.as_os_str().is_empty() {
         return Err(format!("{kind}路径不能为空"));
