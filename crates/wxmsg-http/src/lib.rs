@@ -106,6 +106,16 @@ impl Service {
     pub fn update_token(&self, token: Option<String>) {
         self.state.update_token(token);
     }
+
+    /// 追加一条运行日志（供 GUI 把自己的操作也汇入统一日志流）。
+    pub fn log_event(&self, kind: &str, text: impl AsRef<str>) {
+        self.state.record(kind, text);
+    }
+
+    /// 取运行时事件日志快照（服务/回调/收发事件）。
+    pub fn events(&self) -> Vec<String> {
+        self.state.events_snapshot()
+    }
 }
 
 /// 已启动的 HTTP 服务。停止或 drop 时会关闭监听线程。
@@ -151,6 +161,17 @@ impl HttpServer {
                             .local_addr()
                             .map_err(|error| format!("读取监听地址失败: {error}"))?;
                         let state = Arc::new(server::AppState::new(token, callback_urls));
+                        // 记录服务启动与回调配置，便于 GUI「运行日志」展示
+                        state.record("服务", format!("HTTP 服务监听 http://{addr}"));
+                        let urls = state.callback_urls();
+                        if urls.is_empty() {
+                            state.record("回调", "未配置回调地址");
+                        } else {
+                            state.record(
+                                "回调",
+                                format!("回调地址 {} 个: {}", urls.len(), urls.join(", ")),
+                            );
+                        }
                         let _ = ready_tx.send(Ok((addr, state.clone())));
                         axum::serve(listener, server::build_router(state))
                             .with_graceful_shutdown(async move {

@@ -88,31 +88,38 @@ impl CallbackQueue {
 }
 
 /// 启动回调后台线程，返回投递队列。进程生命周期内只启动一次。
-pub fn start_worker(url: String) -> Arc<CallbackQueue> {
+pub fn start_worker(url: String, events: crate::server::EventLog) -> Arc<CallbackQueue> {
     let queue = Arc::new(CallbackQueue::new(CALLBACK_QUEUE_CAPACITY));
     let worker_queue = queue.clone();
     std::thread::spawn(move || {
         while let Some(body) = worker_queue.pop() {
-            post_json_with_retry(&url, &body);
+            match post_json_with_retry(&url, &body) {
+                Ok(status) => {
+                    crate::server::record_event(&events, "回调", format!("{url} → HTTP {status}"))
+                }
+                Err(error) => {
+                    crate::server::record_event(&events, "回调失败", format!("{url} → {error}"))
+                }
+            }
         }
     });
     queue
 }
 
-/// 后台线程内的发送逻辑：首次 + 两次重试，最终只打印一行日志。
-fn post_json_with_retry(url: &str, body: &[u8]) {
+/// 后台线程内的发送逻辑：首次 + 两次重试；成功返回状态码，最终失败返回错误。
+fn post_json_with_retry(url: &str, body: &[u8]) -> Result<u16, String> {
     let mut delays = RETRY_DELAYS_MS.iter();
     loop {
         match post_json_once(url, body) {
             Ok(status) => {
                 println!("[wxmsg-http] 消息回调成功: {url} status={status}");
-                return;
+                return Ok(status);
             }
             Err(error) => match delays.next() {
                 Some(delay) => std::thread::sleep(Duration::from_millis(*delay)),
                 None => {
                     eprintln!("[wxmsg-http] 消息回调失败（已重试 2 次）: {url} error={error}");
-                    return;
+                    return Err(error);
                 }
             },
         }

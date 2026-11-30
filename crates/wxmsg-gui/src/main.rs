@@ -310,6 +310,22 @@ impl WebApp {
             .map(|server| format!("{}", server.addr()))
             .unwrap_or_else(|| "—".to_string());
         let notice = notice.map(|(level, text)| json!({"level": level, "text": text}));
+        // 运行日志 = GUI 自身操作日志 + 服务层事件日志（服务/回调/收发）
+        let log_text = {
+            let mut out = String::new();
+            let local = self.log.trim_end_matches('\n');
+            if !local.is_empty() {
+                out.push_str(local);
+                out.push('\n');
+            }
+            if let Some(service) = &self.service {
+                for line in service.events() {
+                    out.push_str(&line);
+                    out.push('\n');
+                }
+            }
+            out
+        };
         // 取出后台线程完成的回调测试结果（取完即清空）
         let test_results: Vec<Value> = self
             .test_results
@@ -324,7 +340,7 @@ impl WebApp {
             "addr": addr,
             "messages": messages,
             "server_running": self.server.is_some(),
-            "log": self.log,
+            "log": log_text,
             "notice": notice,
             "test_results": test_results,
         })
