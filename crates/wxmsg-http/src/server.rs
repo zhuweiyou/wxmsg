@@ -391,11 +391,14 @@ async fn get_contact(Query(query): Query<ContactQuery>) -> Response {
     let Some(wxid) = query.wxid.filter(|value| !value.trim().is_empty()) else {
         return error_response(400, "wxid 不能为空");
     };
-    contact_query(format!(
-        "SELECT * FROM Contact WHERE UserName = '{}' LIMIT 1",
-        sql_escape(&wxid)
-    ))
-    .await
+    match tokio::task::spawn_blocking(move || wxmsg::query_contact(&wxid)).await {
+        Ok(Ok(json)) => match serde_json::from_str::<Value>(&json) {
+            Ok(value) => ok_response(value),
+            Err(error) => error_response(502, format!("联系人缓存 JSON 无效: {error}")),
+        },
+        Ok(Err(error)) => error_response(503, error),
+        Err(error) => error_response(500, format!("联系人查询任务失败: {error}")),
+    }
 }
 
 async fn get_group_members(Query(query): Query<ContactQuery>) -> Response {

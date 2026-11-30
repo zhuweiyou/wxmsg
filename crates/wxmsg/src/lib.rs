@@ -107,11 +107,17 @@ struct Session {
     send_tx: Sender<Vec<u8>>,
     pending: Arc<Mutex<HashMap<u64, Sender<Ack>>>>,
     query_pending: Arc<Mutex<HashMap<u64, Sender<QueryResult>>>>,
+    contact_pending: Arc<Mutex<HashMap<u64, Sender<ContactResult>>>>,
     stopped_rx: Option<Receiver<()>>,
     temp_dir: PathBuf,
 }
 
 struct QueryResult {
+    ok: bool,
+    json: String,
+}
+
+struct ContactResult {
     ok: bool,
     json: String,
 }
@@ -176,6 +182,8 @@ pub fn inject() -> Result<()> {
     let pending: Arc<Mutex<HashMap<u64, Sender<Ack>>>> = Arc::new(Mutex::new(HashMap::new()));
     let query_pending: Arc<Mutex<HashMap<u64, Sender<QueryResult>>>> =
         Arc::new(Mutex::new(HashMap::new()));
+    let contact_pending: Arc<Mutex<HashMap<u64, Sender<ContactResult>>>> =
+        Arc::new(Mutex::new(HashMap::new()));
 
     {
         let server = send_server as usize;
@@ -187,8 +195,9 @@ pub fn inject() -> Result<()> {
         let server = recv_server as usize;
         let pending = pending.clone();
         let query_pending = query_pending.clone();
+        let contact_pending = contact_pending.clone();
         std::thread::spawn(move || {
-            pipe_reader(server as _, ready_tx, stopped_tx, pending, query_pending);
+            pipe_reader(server as _, ready_tx, stopped_tx, pending, query_pending, contact_pending);
         });
     }
 
@@ -217,6 +226,7 @@ pub fn inject() -> Result<()> {
         send_tx,
         pending,
         query_pending,
+        contact_pending,
         stopped_rx: Some(stopped_rx),
         temp_dir,
     });
@@ -304,6 +314,37 @@ pub fn query_db(db_name: &str, sql: &str) -> Result<String> {
         Ok(result) if result.ok => Ok(result.json),
         Ok(result) => Err(result.json),
         Err(_) => Err("等待 SQLite 查询结果超时".to_string()),
+    }
+}
+
+/// 查询 Hook 内部 ContactCache；缓存未命中返回错误，不访问微信数据库。
+pub fn query_contact(wxid: &str) -> Result<String> {
+    validate_wxid(wxid)?;
+    let id = NEXT_SEND_ID.fetch_add(1, Ordering::SeqCst);
+    let (tx, rx) = mpsc::channel();
+    let (send_tx, _contact_pending) = {
+        let session = SESSION.lock().map_err(|_| "session 锁异常".to_string())?;
+        let session = session
+            .as_ref()
+            .ok_or_else(|| "尚未注入；请先调用 inject()".to_string())?;
+        session
+            .contact_pending
+            .lock()
+            .map_err(|_| "联系人查询锁异常".to_string())?
+            .insert(id, tx);
+        (session.send_tx.clone(), session.contact_pending.clone())
+    };
+    let frame = proto::encode_contact_query(&proto::ContactQueryMessage {
+        id,
+        wxid: wxid.as_bytes().to_vec(),
+    });
+    send_tx
+        .send(frame)
+        .map_err(|_| "发送联系人查询失败".to_string())?;
+    match rx.recv_timeout(Duration::from_secs(5)) {
+        Ok(result) if result.ok => Ok(result.json),
+        Ok(result) => Err(result.json),
+        Err(_) => Err("等待联系人缓存结果超时".to_string()),
     }
 }
 
@@ -532,6 +573,7 @@ fn pipe_reader(
     stopped_tx: Sender<()>,
     pending: Arc<Mutex<HashMap<u64, Sender<Ack>>>>,
     query_pending: Arc<Mutex<HashMap<u64, Sender<QueryResult>>>>,
+    contact_pending: Arc<Mutex<HashMap<u64, Sender<ContactResult>>>>,
 ) {
     if !connect_pipe(server) {
         CONNECTED.store(false, Ordering::SeqCst);
@@ -605,6 +647,20 @@ fn pipe_reader(
                             .and_then(|mut pending| pending.remove(&result.id));
                         if let Some(sender) = sender {
                             let _ = sender.send(QueryResult {
+                                ok: result.ok,
+                                json: String::from_utf8_lossy(&result.json).into_owned(),
+                            });
+                        }
+                    }
+                }
+                proto::KIND_CONTACT_RESULT => {
+                    if let Some(result) = proto::decode_contact_result(&payload) {
+                        let sender = contact_pending
+                            .lock()
+                            .ok()
+                            .and_then(|mut pending| pending.remove(&result.id));
+                        if let Some(sender) = sender {
+                            let _ = sender.send(ContactResult {
                                 ok: result.ok,
                                 json: String::from_utf8_lossy(&result.json).into_owned(),
                             });
