@@ -7,7 +7,6 @@
 use std::collections::BTreeMap;
 use std::ffi::{c_char, c_int, c_void};
 
-pub const SQLITE_OPEN_V2: usize = 0x35C8B60;
 pub const SQLITE_PREPARE: usize = 0x5A6C5F0;
 pub const SQLITE_STEP: usize = 0x5A402F0;
 pub const SQLITE_FINALIZE: usize = 0x5A40B80;
@@ -20,6 +19,7 @@ pub const SQLITE_COLUMN_BYTES: usize = 0x5A41380;
 const SQLITE_OK: c_int = 0;
 const SQLITE_ROW: c_int = 100;
 const SQLITE_DONE: c_int = 101;
+const SQLITE_BLOB: c_int = 4;
 
 type Prepare = unsafe extern "system" fn(
     *mut c_void,
@@ -103,14 +103,17 @@ impl SqliteApi {
                 };
                 let text_ptr = (self.column_text)(stmt, index);
                 let bytes = (self.column_bytes)(stmt, index).max(0) as usize;
+                let column_type = (self.column_type)(stmt, index);
                 let value = if text_ptr.is_null() || bytes == 0 {
                     String::new()
                 } else {
                     let slice = std::slice::from_raw_parts(text_ptr as *const u8, bytes);
-                    String::from_utf8_lossy(slice).into_owned()
+                    if column_type == SQLITE_BLOB {
+                        hex_encode(slice)
+                    } else {
+                        String::from_utf8_lossy(slice).into_owned()
+                    }
                 };
-                // Keep column_type read so the native function set stays explicit.
-                let _ = (self.column_type)(stmt, index);
                 row.insert(name, value);
             }
             rows.push(row);
@@ -122,4 +125,14 @@ impl SqliteApi {
         (self.finalize)(stmt);
         Ok(rows)
     }
+}
+
+fn hex_encode(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        out.push(HEX[(byte >> 4) as usize] as char);
+        out.push(HEX[(byte & 0x0f) as usize] as char);
+    }
+    out
 }

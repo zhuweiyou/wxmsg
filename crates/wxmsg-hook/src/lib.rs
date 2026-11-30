@@ -603,7 +603,7 @@ unsafe extern "system" fn veh(info: *mut EXCEPTION_POINTERS) -> i32 {
 unsafe fn run_pending_query(db: *mut c_void) {
     let Some(request) = QUERY_REQUEST
         .get()
-        .and_then(|request| request.lock().ok().and_then(|mut request| request.take()))
+        .and_then(|request| request.lock().ok().and_then(|request| request.clone()))
     else {
         return;
     };
@@ -611,12 +611,28 @@ unsafe fn run_pending_query(db: *mut c_void) {
     let Some(api) = crate::sqlite::SqliteApi::from_base(base) else {
         return;
     };
+    // 只接受当前连接里确实有 contact/chat_room 表的句柄，避免把查询
+    // 投到 message/*.db 等其他 SQLite 连接上。
+    let probe_sql =
+        "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('contact','chat_room')";
+    let probe = match api.query(db, probe_sql) {
+        Ok(rows) => rows,
+        Err(_) => return,
+    };
+    if probe.is_empty() {
+        return;
+    }
     let sql = String::from_utf8_lossy(&request.sql).into_owned();
     let result = api.query(db, &sql);
     let (ok, json) = match result {
         Ok(rows) => (true, rows_to_json(&rows)),
         Err(error) => (false, format!("{{\"error\":\"{}\"}}", json_escape(&error))),
     };
+    if let Some(request_slot) = QUERY_REQUEST.get() {
+        if let Ok(mut request_slot) = request_slot.lock() {
+            let _ = request_slot.take();
+        }
+    }
     let response = proto::QueryDbResult {
         id: request.id,
         ok,

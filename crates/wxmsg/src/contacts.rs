@@ -96,6 +96,113 @@ impl fmt::Display for ContactError {
 
 impl std::error::Error for ContactError {}
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RawChatRoomMember {
+    pub wxid: String,
+    pub group_nick: String,
+}
+
+/// 从 contact.db 的 `chat_room.ext_buffer` 解析成员表。
+///
+/// 结构为 `ChatroomExtData`：
+/// - top-level field 1: repeated `RoomDataUser`
+/// - RoomDataUser field 1: userName
+/// - RoomDataUser field 2: displayName（群昵称）
+pub fn parse_chat_room_members(blob: &[u8]) -> Vec<RawChatRoomMember> {
+    let mut members = Vec::new();
+    let mut offset = 0usize;
+    while offset < blob.len() {
+        let Some((tag, next)) = read_varint(blob, offset) else {
+            break;
+        };
+        offset = next;
+        let field = tag >> 3;
+        let wire = tag & 7;
+        if wire != 2 {
+            offset = skip_wire(blob, offset, wire);
+            if offset >= blob.len() {
+                break;
+            }
+            continue;
+        }
+        let Some((length, next)) = read_varint(blob, offset) else {
+            break;
+        };
+        offset = next;
+        let length = length as usize;
+        if offset + length > blob.len() {
+            break;
+        }
+        if field == 1 {
+            let member_blob = &blob[offset..offset + length];
+            let mut member = RawChatRoomMember::default();
+            let mut inner = 0usize;
+            while inner < member_blob.len() {
+                let Some((inner_tag, next)) = read_varint(member_blob, inner) else {
+                    break;
+                };
+                inner = next;
+                let inner_field = inner_tag >> 3;
+                let inner_wire = inner_tag & 7;
+                if inner_wire != 2 {
+                    inner = skip_wire(member_blob, inner, inner_wire);
+                    continue;
+                }
+                let Some((inner_len, next)) = read_varint(member_blob, inner) else {
+                    break;
+                };
+                inner = next;
+                let inner_len = inner_len as usize;
+                if inner + inner_len > member_blob.len() {
+                    break;
+                }
+                let value = &member_blob[inner..inner + inner_len];
+                inner += inner_len;
+                match inner_field {
+                    1 => member.wxid = String::from_utf8_lossy(value).into_owned(),
+                    2 => member.group_nick = String::from_utf8_lossy(value).into_owned(),
+                    _ => {}
+                }
+            }
+            if !member.wxid.is_empty() {
+                members.push(member);
+            }
+        }
+        offset += length;
+    }
+    members
+}
+
+fn read_varint(data: &[u8], mut offset: usize) -> Option<(u64, usize)> {
+    let mut value = 0u64;
+    let mut shift = 0u32;
+    while offset < data.len() && shift < 64 {
+        let byte = data[offset];
+        offset += 1;
+        value |= ((byte & 0x7f) as u64) << shift;
+        if byte & 0x80 == 0 {
+            return Some((value, offset));
+        }
+        shift += 7;
+    }
+    None
+}
+
+fn skip_wire(data: &[u8], offset: usize, wire: u64) -> usize {
+    match wire {
+        0 => read_varint(data, offset).map(|(_, next)| next).unwrap_or(data.len()),
+        1 => offset.saturating_add(8).min(data.len()),
+        2 => {
+            let Some((length, next)) = read_varint(data, offset) else {
+                return data.len();
+            };
+            next.saturating_add(length as usize).min(data.len())
+        }
+        5 => offset.saturating_add(4).min(data.len()),
+        _ => data.len(),
+    }
+}
+
 /// 对 SQLite 查询结果做行级裁剪；实际查询在 Hook DLL 的微信 SQLite 线程执行。
 pub fn normalize_contact_row(wxid: &str, row: &ContactInfo) -> ContactInfo {
     let mut contact = row.clone();
@@ -130,5 +237,25 @@ mod tests {
         };
         assert_eq!(member.nick, "global nickname");
         assert_eq!(member.group_nick, "group nickname");
+    }
+
+    #[test]
+    fn parse_chat_room_members_reads_wxid_and_group_nick() {
+        // field 1 member: { field1: "wxid_a", field2: "群昵称" }
+        let mut member = Vec::new();
+        member.push(0x0a);
+        member.push(6);
+        member.extend_from_slice(b"wxid_a");
+        member.push(0x12);
+        member.push(9);
+        member.extend_from_slice("群昵称".as_bytes());
+        let mut blob = Vec::new();
+        blob.push(0x0a);
+        blob.push(member.len() as u8);
+        blob.extend_from_slice(&member);
+        let parsed = parse_chat_room_members(&blob);
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].wxid, "wxid_a");
+        assert_eq!(parsed[0].group_nick, "群昵称");
     }
 }

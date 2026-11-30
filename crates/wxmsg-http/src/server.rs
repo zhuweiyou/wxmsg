@@ -403,21 +403,111 @@ async fn get_group_members(Query(query): Query<ContactQuery>) -> Response {
         return error_response(400, "room_wxid 不能为空");
     };
     let room = sql_escape(&room_wxid);
-    let sql = format!(
-        "SELECT * FROM ChatRoomMember WHERE ChatRoomName = '{room}'"
-    );
-    contact_query(sql).await
+    let ext = match query_value(format!(
+        "SELECT ext_buffer FROM chat_room WHERE username = '{room}' LIMIT 1"
+    ))
+    .await
+    {
+        Ok(value) => value,
+        Err(error) => return error_response(503, error),
+    };
+    let Some(blob_hex) = ext
+        .as_array()
+        .and_then(|rows| rows.first())
+        .and_then(|row| row.get("ext_buffer"))
+        .and_then(Value::as_str)
+    else {
+        return error_response(404, "没有找到该群的 chat_room.ext_buffer");
+    };
+    let Ok(blob) = hex_decode(blob_hex) else {
+        return error_response(502, "chat_room.ext_buffer 不是有效 hex");
+    };
+    let raw_members = wxmsg::contacts::parse_chat_room_members(&blob);
+    if raw_members.is_empty() {
+        return ok_response(json!([]));
+    }
+
+    let wxids = raw_members
+        .iter()
+        .map(|member| format!("'{}'", sql_escape(&member.wxid)))
+        .collect::<Vec<_>>()
+        .join(",");
+    let contacts = query_value(format!(
+        "SELECT username, nick_name, remark, small_head_url, big_head_url, sex \
+         FROM contact WHERE username IN ({wxids})"
+    ))
+    .await
+    .unwrap_or_else(|_| Value::Array(Vec::new()));
+    let mut contact_map = std::collections::HashMap::new();
+    if let Some(rows) = contacts.as_array() {
+        for row in rows {
+            let wxid = row_string(row, "username");
+            if !wxid.is_empty() {
+                contact_map.insert(wxid, row.clone());
+            }
+        }
+    }
+
+    let data = raw_members
+        .into_iter()
+        .map(|member| {
+            let row = contact_map.get(&member.wxid);
+            json!({
+                "wxid": member.wxid,
+                "group_nick": member.group_nick,
+                "nick": row.map(|row| row_string(row, "nick_name")).unwrap_or_default(),
+                "remark": row.map(|row| row_string(row, "remark")).unwrap_or_default(),
+                "avatar_min_url": row.map(|row| row_string(row, "small_head_url")).unwrap_or_default(),
+                "avatar_max_url": row.map(|row| row_string(row, "big_head_url")).unwrap_or_default(),
+                "sex": row.and_then(|row| row.get("sex")).and_then(Value::as_i64).unwrap_or(0),
+            })
+        })
+        .collect::<Vec<_>>();
+    ok_response(json!(data))
+}
+
+fn row_string(row: &Value, key: &str) -> String {
+    row.get(key)
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string()
+}
+
+fn hex_decode(value: &str) -> Result<Vec<u8>, ()> {
+    if value.len() % 2 != 0 {
+        return Err(());
+    }
+    let mut bytes = Vec::with_capacity(value.len() / 2);
+    let chars = value.as_bytes();
+    for index in (0..chars.len()).step_by(2) {
+        let high = hex_nibble(chars[index])?;
+        let low = hex_nibble(chars[index + 1])?;
+        bytes.push((high << 4) | low);
+    }
+    Ok(bytes)
+}
+
+fn hex_nibble(value: u8) -> Result<u8, ()> {
+    match value {
+        b'0'..=b'9' => Ok(value - b'0'),
+        b'a'..=b'f' => Ok(value - b'a' + 10),
+        b'A'..=b'F' => Ok(value - b'A' + 10),
+        _ => Err(()),
+    }
 }
 
 async fn contact_query(sql: String) -> Response {
-    match tokio::task::spawn_blocking(move || wxmsg::query_db("contact.db", &sql)).await {
-        Ok(Ok(json)) => match serde_json::from_str::<Value>(&json) {
-            Ok(value) => ok_response(value),
-            Err(error) => error_response(502, format!("SQLite 返回的 JSON 无效: {error}")),
-        },
-        Ok(Err(error)) => error_response(503, error),
-        Err(error) => error_response(500, format!("查询任务失败: {error}")),
+    match query_value(sql).await {
+        Ok(value) => ok_response(value),
+        Err(error) => error_response(503, error),
     }
+}
+
+async fn query_value(sql: String) -> Result<Value, String> {
+    let json = tokio::task::spawn_blocking(move || wxmsg::query_db("contact.db", &sql))
+        .await
+        .map_err(|error| format!("查询任务失败: {error}"))??;
+    serde_json::from_str(&json).map_err(|error| format!("SQLite 返回的 JSON 无效: {error}"))
 }
 
 fn sql_escape(value: &str) -> String {
