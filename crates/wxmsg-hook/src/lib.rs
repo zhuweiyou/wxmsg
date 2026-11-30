@@ -9,7 +9,7 @@
 
 #![allow(non_snake_case)]
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::ffi::{c_void, OsString};
 use std::os::windows::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
@@ -83,6 +83,10 @@ static SEND_TARGET: AtomicUsize = AtomicUsize::new(0);
 static SEND_ORIG: AtomicU32 = AtomicU32::new(0);
 static RECV_TARGET: AtomicUsize = AtomicUsize::new(0);
 static RECV_ORIG: AtomicU32 = AtomicU32::new(0);
+static SQL_PREPARE_TARGET: AtomicUsize = AtomicUsize::new(0);
+static SQL_PREPARE_ORIG: AtomicU32 = AtomicU32::new(0);
+static RESULT_PIPE: AtomicUsize = AtomicUsize::new(0);
+static QUERY_REQUEST: OnceLock<Mutex<Option<proto::QueryDbMessage>>> = OnceLock::new();
 static STATUS0: AtomicU32 = AtomicU32::new(0);
 static IMGCTOR_OK: AtomicBool = AtomicBool::new(false);
 static VIDCTOR_OK: AtomicBool = AtomicBool::new(false);
@@ -120,6 +124,7 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
     let _ = QUEUE.set(Mutex::new(VecDeque::new()));
     let _ = INBOX.set(Mutex::new(VecDeque::new()));
     let _ = ACKS.set(Mutex::new(VecDeque::new()));
+    let _ = QUERY_REQUEST.set(Mutex::new(None));
 
     let dll_path = match module_path(hinst) {
         Some(path) => path,
@@ -225,6 +230,18 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
         fail_and_unload(recv_pipe, send_pipe, "cannot write hook bytes", hinst);
     }
 
+    // 只读 SQLite 查询入口：在微信自己的 sqlite3_prepare 上设一个断点，
+    // 当宿主有 pending query 时，用同一个 db handle 在该线程执行 SELECT。
+    let sql_target = base + sqlite::SQLITE_PREPARE;
+    if readable(sql_target as *const u8, 1) {
+        let original = *(sql_target as *const u8);
+        if write_byte(sql_target, 0xCC) {
+            SQL_PREPARE_TARGET.store(sql_target, Ordering::SeqCst);
+            SQL_PREPARE_ORIG.store(original as u32, Ordering::SeqCst);
+        }
+    }
+    RESULT_PIPE.store(recv_pipe as usize, Ordering::SeqCst);
+
     if !write_frame(recv_pipe, &proto::encode_ready()) {
         write_byte(send_target, send_orig);
         write_byte(recv_target, recv_orig);
@@ -250,6 +267,10 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
     STOPPING.store(true, Ordering::SeqCst);
     write_byte(send_target, send_orig);
     write_byte(recv_target, recv_orig);
+    let sql_target = SQL_PREPARE_TARGET.load(Ordering::SeqCst);
+    if sql_target != 0 {
+        write_byte(sql_target, SQL_PREPARE_ORIG.load(Ordering::SeqCst) as u8);
+    }
 
     let deadline = Instant::now() + Duration::from_secs(2);
     while (VEH_ACTIVE.load(Ordering::SeqCst) > 0 || SENDING.load(Ordering::SeqCst))
@@ -363,6 +384,15 @@ fn poll_send_pipe(pipe: HANDLE, buffer: &mut Vec<u8>) -> bool {
                                 payload: message.path,
                                 attempts: 0,
                             });
+                        }
+                    }
+                }
+            }
+            proto::KIND_QUERY_DB => {
+                if let Some(message) = proto::decode_query_db(&payload) {
+                    if let Some(request) = QUERY_REQUEST.get() {
+                        if let Ok(mut request) = request.lock() {
+                            *request = Some(message);
                         }
                     }
                 }
@@ -528,6 +558,16 @@ unsafe extern "system" fn veh(info: *mut EXCEPTION_POINTERS) -> i32 {
             return EXCEPTION_CONTINUE_EXECUTION;
         }
 
+        let sql_target = SQL_PREPARE_TARGET.load(Ordering::SeqCst);
+        if address == sql_target && sql_target != 0 {
+            let _ = write_byte(sql_target, SQL_PREPARE_ORIG.load(Ordering::SeqCst) as u8);
+            if !STOPPING.load(Ordering::SeqCst) {
+                run_pending_query((*context).Rcx as usize as *mut c_void);
+            }
+            (*context).EFlags |= 0x100;
+            return EXCEPTION_CONTINUE_EXECUTION;
+        }
+
         return EXCEPTION_CONTINUE_SEARCH;
     }
 
@@ -546,11 +586,85 @@ unsafe extern "system" fn veh(info: *mut EXCEPTION_POINTERS) -> i32 {
             {
                 let _ = write_byte(recv_target, 0xCC);
             }
+            let sql_target = SQL_PREPARE_TARGET.load(Ordering::SeqCst);
+            if sql_target != 0
+                && unsafe { *(sql_target as *const u8) }
+                    == SQL_PREPARE_ORIG.load(Ordering::SeqCst) as u8
+            {
+                let _ = write_byte(sql_target, 0xCC);
+            }
         }
         return EXCEPTION_CONTINUE_EXECUTION;
     }
 
     EXCEPTION_CONTINUE_SEARCH
+}
+
+unsafe fn run_pending_query(db: *mut c_void) {
+    let Some(request) = QUERY_REQUEST
+        .get()
+        .and_then(|request| request.lock().ok().and_then(|mut request| request.take()))
+    else {
+        return;
+    };
+    let base = BASE.load(Ordering::SeqCst);
+    let Some(api) = crate::sqlite::SqliteApi::from_base(base) else {
+        return;
+    };
+    let sql = String::from_utf8_lossy(&request.sql).into_owned();
+    let result = api.query(db, &sql);
+    let (ok, json) = match result {
+        Ok(rows) => (true, rows_to_json(&rows)),
+        Err(error) => (false, format!("{{\"error\":\"{}\"}}", json_escape(&error))),
+    };
+    let response = proto::QueryDbResult {
+        id: request.id,
+        ok,
+        json: json.into_bytes(),
+    };
+    let pipe = RESULT_PIPE.load(Ordering::SeqCst) as HANDLE;
+    if !pipe.is_null() {
+        let _ = write_frame(pipe, &proto::encode_query_result(&response));
+    }
+}
+
+fn rows_to_json(rows: &[BTreeMap<String, String>]) -> String {
+    let mut out = String::from("[");
+    for (row_index, row) in rows.iter().enumerate() {
+        if row_index > 0 {
+            out.push(',');
+        }
+        out.push('{');
+        for (column_index, (name, value)) in row.iter().enumerate() {
+            if column_index > 0 {
+                out.push(',');
+            }
+            out.push('"');
+            out.push_str(&json_escape(name));
+            out.push_str("\":\"");
+            out.push_str(&json_escape(value));
+            out.push('"');
+        }
+        out.push('}');
+    }
+    out.push(']');
+    out
+}
+
+fn json_escape(value: &str) -> String {
+    let mut out = String::with_capacity(value.len() + 8);
+    for ch in value.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out
 }
 
 fn push_ack(ack: proto::AckMessage) {

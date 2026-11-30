@@ -106,8 +106,14 @@ struct ListenerEntry {
 struct Session {
     send_tx: Sender<Vec<u8>>,
     pending: Arc<Mutex<HashMap<u64, Sender<Ack>>>>,
+    query_pending: Arc<Mutex<HashMap<u64, Sender<QueryResult>>>>,
     stopped_rx: Option<Receiver<()>>,
     temp_dir: PathBuf,
+}
+
+struct QueryResult {
+    ok: bool,
+    json: String,
 }
 
 static SESSION: Mutex<Option<Session>> = Mutex::new(None);
@@ -168,6 +174,8 @@ pub fn inject() -> Result<()> {
     let (ready_tx, ready_rx) = mpsc::channel::<std::result::Result<(), String>>();
     let (stopped_tx, stopped_rx) = mpsc::channel::<()>();
     let pending: Arc<Mutex<HashMap<u64, Sender<Ack>>>> = Arc::new(Mutex::new(HashMap::new()));
+    let query_pending: Arc<Mutex<HashMap<u64, Sender<QueryResult>>>> =
+        Arc::new(Mutex::new(HashMap::new()));
 
     {
         let server = send_server as usize;
@@ -178,8 +186,9 @@ pub fn inject() -> Result<()> {
     {
         let server = recv_server as usize;
         let pending = pending.clone();
+        let query_pending = query_pending.clone();
         std::thread::spawn(move || {
-            pipe_reader(server as _, ready_tx, stopped_tx, pending);
+            pipe_reader(server as _, ready_tx, stopped_tx, pending, query_pending);
         });
     }
 
@@ -207,6 +216,7 @@ pub fn inject() -> Result<()> {
     *session = Some(Session {
         send_tx,
         pending,
+        query_pending,
         stopped_rx: Some(stopped_rx),
         temp_dir,
     });
@@ -260,6 +270,39 @@ pub fn send_video<P: AsRef<Path>>(wxid: &str, path: P) -> Result<SendTicket> {
             path: path.into_bytes(),
         })
     })
+}
+
+/// 在微信自己的 SQLite 线程上执行一条只读 SQL，返回 JSON 行数组。
+pub fn query_db(db_name: &str, sql: &str) -> Result<String> {
+    if db_name.is_empty() || sql.trim().is_empty() {
+        return Err("数据库名和 SQL 不能为空".to_string());
+    }
+    let id = NEXT_SEND_ID.fetch_add(1, Ordering::SeqCst);
+    let (tx, rx) = mpsc::channel();
+    let session = SESSION.lock().map_err(|_| "session 锁异常".to_string())?;
+    let session = session
+        .as_ref()
+        .ok_or_else(|| "尚未注入；请先调用 inject()".to_string())?;
+    session
+        .query_pending
+        .lock()
+        .map_err(|_| "查询会话锁异常".to_string())?
+        .insert(id, tx);
+    let frame = proto::encode_query_db(&proto::QueryDbMessage {
+        id,
+        db_name: db_name.as_bytes().to_vec(),
+        sql: sql.as_bytes().to_vec(),
+    });
+    session
+        .send_tx
+        .send(frame)
+        .map_err(|_| "发送查询请求失败".to_string())?;
+    let _ = session;
+    match rx.recv_timeout(Duration::from_secs(15)) {
+        Ok(result) if result.ok => Ok(result.json),
+        Ok(result) => Err(result.json),
+        Err(_) => Err("等待 SQLite 查询结果超时".to_string()),
+    }
 }
 
 fn checked_local_path<'a>(path: &'a Path, kind: &str) -> Result<&'a str> {
@@ -486,6 +529,7 @@ fn pipe_reader(
     ready_tx: Sender<std::result::Result<(), String>>,
     stopped_tx: Sender<()>,
     pending: Arc<Mutex<HashMap<u64, Sender<Ack>>>>,
+    query_pending: Arc<Mutex<HashMap<u64, Sender<QueryResult>>>>,
 ) {
     if !connect_pipe(server) {
         CONNECTED.store(false, Ordering::SeqCst);
@@ -547,6 +591,20 @@ fn pipe_reader(
                             let _ = sender.send(Ack {
                                 ok: ack.ok,
                                 status0: ack.status0,
+                            });
+                        }
+                    }
+                }
+                proto::KIND_QUERY_RESULT => {
+                    if let Some(result) = proto::decode_query_result(&payload) {
+                        let sender = query_pending
+                            .lock()
+                            .ok()
+                            .and_then(|mut pending| pending.remove(&result.id));
+                        if let Some(sender) = sender {
+                            let _ = sender.send(QueryResult {
+                                ok: result.ok,
+                                json: String::from_utf8_lossy(&result.json).into_owned(),
                             });
                         }
                     }

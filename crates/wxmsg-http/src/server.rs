@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use axum::extract::rejection::JsonRejection;
-use axum::extract::{DefaultBodyLimit, Request, State};
+use axum::extract::{DefaultBodyLimit, Query, Request, State};
 use axum::http::{header, HeaderValue, Method, StatusCode, Uri};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
@@ -272,6 +272,10 @@ pub(crate) fn build_router(state: Arc<AppState>) -> Router {
         .route("/listen", post(listen))
         .route("/unlisten", post(unlisten))
         .route("/status", get(status))
+        .route("/get_self_profile", get(get_self_profile))
+        .route("/get_contacts", get(get_contacts))
+        .route("/get_contact", get(get_contact))
+        .route("/get_group_members", get(get_group_members))
         .fallback(fallback)
         .method_not_allowed_fallback(method_not_allowed)
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
@@ -367,6 +371,57 @@ async fn status(State(state): State<Arc<AppState>>) -> Response {
         "callbacks": state.callback_count(),
         "uptime_secs": state.uptime_secs(),
     }))
+}
+
+#[derive(Deserialize)]
+struct ContactQuery {
+    wxid: Option<String>,
+    room_wxid: Option<String>,
+}
+
+async fn get_self_profile() -> Response {
+    contact_query("SELECT * FROM Contact LIMIT 1".to_string()).await
+}
+
+async fn get_contacts() -> Response {
+    contact_query("SELECT * FROM Contact LIMIT 1000".to_string()).await
+}
+
+async fn get_contact(Query(query): Query<ContactQuery>) -> Response {
+    let Some(wxid) = query.wxid.filter(|value| !value.trim().is_empty()) else {
+        return error_response(400, "wxid 不能为空");
+    };
+    contact_query(format!(
+        "SELECT * FROM Contact WHERE UserName = '{}' LIMIT 1",
+        sql_escape(&wxid)
+    ))
+    .await
+}
+
+async fn get_group_members(Query(query): Query<ContactQuery>) -> Response {
+    let Some(room_wxid) = query.room_wxid.filter(|value| !value.trim().is_empty()) else {
+        return error_response(400, "room_wxid 不能为空");
+    };
+    let room = sql_escape(&room_wxid);
+    let sql = format!(
+        "SELECT * FROM ChatRoomMember WHERE ChatRoomName = '{room}'"
+    );
+    contact_query(sql).await
+}
+
+async fn contact_query(sql: String) -> Response {
+    match tokio::task::spawn_blocking(move || wxmsg::query_db("contact.db", &sql)).await {
+        Ok(Ok(json)) => match serde_json::from_str::<Value>(&json) {
+            Ok(value) => ok_response(value),
+            Err(error) => error_response(502, format!("SQLite 返回的 JSON 无效: {error}")),
+        },
+        Ok(Err(error)) => error_response(503, error),
+        Err(error) => error_response(500, format!("查询任务失败: {error}")),
+    }
+}
+
+fn sql_escape(value: &str) -> String {
+    value.replace('\'', "''")
 }
 
 async fn inject(State(state): State<Arc<AppState>>) -> Response {

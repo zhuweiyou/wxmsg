@@ -12,6 +12,8 @@ pub const KIND_ERROR: u8 = 11;
 pub const KIND_RECV: u8 = 12;
 pub const KIND_ACK: u8 = 13;
 pub const KIND_STOPPED: u8 = 14;
+pub const KIND_QUERY_DB: u8 = 20;
+pub const KIND_QUERY_RESULT: u8 = 21;
 
 pub const MAX_FRAME: usize = 8 * 1024 * 1024;
 
@@ -217,6 +219,70 @@ pub fn encode_stopped() -> Vec<u8> {
 
 pub fn encode_stop() -> Vec<u8> {
     encode_frame(KIND_STOP, &[])
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QueryDbMessage {
+    pub id: u64,
+    pub db_name: Vec<u8>,
+    pub sql: Vec<u8>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QueryDbResult {
+    pub id: u64,
+    pub ok: bool,
+    pub json: Vec<u8>,
+}
+
+pub fn encode_query_db(message: &QueryDbMessage) -> Vec<u8> {
+    let mut payload =
+        Vec::with_capacity(8 + 4 + 4 + message.db_name.len() + message.sql.len());
+    put_u64(&mut payload, message.id);
+    put_u32(&mut payload, message.db_name.len() as u32);
+    put_u32(&mut payload, message.sql.len() as u32);
+    payload.extend_from_slice(&message.db_name);
+    payload.extend_from_slice(&message.sql);
+    encode_frame(KIND_QUERY_DB, &payload)
+}
+
+pub fn decode_query_db(payload: &[u8]) -> Option<QueryDbMessage> {
+    let mut reader = Reader::new(payload);
+    let id = reader.u64()?;
+    let db_len = reader.u32()? as usize;
+    let sql_len = reader.u32()? as usize;
+    if db_len > 256 || sql_len == 0 || sql_len > 1024 * 1024 {
+        return None;
+    }
+    Some(QueryDbMessage {
+        id,
+        db_name: reader.bytes(db_len)?.to_vec(),
+        sql: reader.bytes(sql_len)?.to_vec(),
+    })
+}
+
+pub fn encode_query_result(result: &QueryDbResult) -> Vec<u8> {
+    let mut payload = Vec::with_capacity(8 + 1 + 4 + result.json.len());
+    put_u64(&mut payload, result.id);
+    payload.push(result.ok as u8);
+    put_u32(&mut payload, result.json.len() as u32);
+    payload.extend_from_slice(&result.json);
+    encode_frame(KIND_QUERY_RESULT, &payload)
+}
+
+pub fn decode_query_result(payload: &[u8]) -> Option<QueryDbResult> {
+    let mut reader = Reader::new(payload);
+    let id = reader.u64()?;
+    let ok = reader.u8()? != 0;
+    let len = reader.u32()? as usize;
+    if len > 4 * 1024 * 1024 {
+        return None;
+    }
+    Some(QueryDbResult {
+        id,
+        ok,
+        json: reader.bytes(len)?.to_vec(),
+    })
 }
 
 fn put_u32(buffer: &mut Vec<u8>, value: u32) {
