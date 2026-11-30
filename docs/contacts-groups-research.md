@@ -159,3 +159,20 @@ GET /get_group_members?room_wxid=...
 `
 
 测试群：50346611094@chatroom。
+
+## 8. 4.2.0.53 SQLite API 偏移（hook_dump 反汇编）
+
+hook_dump 的 DB hook 初始化代码确认了 Weixin.dll 4.2.0.53 的 SQLite 函数偏移：
+
+`	ext
+sqlite3_open_v2   base + 0x35C8B60
+sqlite3_prepare   base + 0x5A6C5F0
+sqlite3_step      base + 0x5A402F0
+sqlite3_column_count base + 0x5A41270
+sqlite3_column_name  base + 0x5A41900
+sqlite3_column_type  base + 0x5A41870
+sqlite3_column_text  base + 0x5A41690
+sqlite3_column_bytes base + 0x5A41380
+`
+
+这些是 4.2.0.53 的 Weixin.dll 偏移，不是 4.1.10.27 的旧值。
