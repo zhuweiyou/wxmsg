@@ -403,4 +403,30 @@ mod tests {
         assert_eq!(kind, KIND_ACK);
         assert_eq!(decode_ack(&payload), Some(ack));
     }
+
+    #[test]
+    fn query_db_roundtrip() {
+        let query = QueryDbMessage {
+            id: 22,
+            db_name: b"contact.db".to_vec(),
+            sql: b"SELECT * FROM contact LIMIT 1".to_vec(),
+        };
+        let mut frame = encode_query_db(&query);
+        let (kind, payload) = parse_frame(&mut frame).unwrap();
+        assert_eq!(kind, KIND_QUERY_DB);
+        assert_eq!(decode_query_db(&payload), Some(query));
+    }
+
+    #[test]
+    fn query_result_roundtrip() {
+        let result = QueryDbResult {
+            id: 22,
+            ok: true,
+            json: b"[{\"wxid\":\"wxid_a\"}]".to_vec(),
+        };
+        let mut frame = encode_query_result(&result);
+        let (kind, payload) = parse_frame(&mut frame).unwrap();
+        assert_eq!(kind, KIND_QUERY_RESULT);
+        assert_eq!(decode_query_result(&payload), Some(result));
+    }
 }
