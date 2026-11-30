@@ -41,6 +41,8 @@ use windows_sys::Win32::System::Threading::{CreateThread, GetCurrentProcess};
 
 use wxmsg_proto as proto;
 
+mod sqlite;
+
 const R_CORO: usize = 0x211A0;
 const R_SVC: usize = 0x355620;
 const R_MSGCTX: usize = 0x7023D0;
