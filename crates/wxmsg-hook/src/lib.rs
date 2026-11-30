@@ -98,6 +98,7 @@ static SQL_OPEN_RETURN_TARGET: AtomicUsize = AtomicUsize::new(0);
 static SQL_OPEN_RETURN_ORIG: AtomicU32 = AtomicU32::new(0);
 static SQL_OPEN_DB_PTR: AtomicUsize = AtomicUsize::new(0);
 static SQL_CONTACT_HANDLE: AtomicUsize = AtomicUsize::new(0);
+static SQL_DB_HANDLES: OnceLock<Mutex<Vec<usize>>> = OnceLock::new();
 static RESULT_PIPE: AtomicUsize = AtomicUsize::new(0);
 static QUERY_REQUEST: OnceLock<Mutex<Option<proto::QueryDbMessage>>> = OnceLock::new();
 static STATUS0: AtomicU32 = AtomicU32::new(0);
@@ -138,6 +139,7 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
     let _ = INBOX.set(Mutex::new(VecDeque::new()));
     let _ = ACKS.set(Mutex::new(VecDeque::new()));
     let _ = QUERY_REQUEST.set(Mutex::new(None));
+    let _ = SQL_DB_HANDLES.set(Mutex::new(Vec::new()));
 
     let dll_path = match module_path(hinst) {
         Some(path) => path,
@@ -225,6 +227,16 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
     // 4.2.0.53 的 SQLite API 表 hook 尚未在隔离环境通过安全验证；
     // 默认关闭，避免错误函数指针导致微信崩溃。
     // install_sqlite_table_hooks(base);
+    // 4.2.0.53 的 SQLite prepare 断点在主微信实测会导致 BEX64；
+    // 永久默认关闭，后续只在隔离微信实例中验证。
+    let sql_target = base + sqlite::SQLITE_PREPARE;
+    if false && readable(sql_target as *const u8, 1) {
+        let original = *(sql_target as *const u8);
+        if write_byte(sql_target, 0xCC) {
+            SQL_PREPARE_TARGET.store(sql_target, Ordering::SeqCst);
+            SQL_PREPARE_ORIG.store(original as u32, Ordering::SeqCst);
+        }
+    }
     let open_target = base + sqlite::SQLITE_OPEN_V2;
     // open_v2 句柄捕获代码保留，但默认不启用：必须先有隔离微信实例验证
     // 返回地址断点和 SQLCipher 句柄生命周期。
@@ -591,9 +603,19 @@ unsafe extern "system" fn veh(info: *mut EXCEPTION_POINTERS) -> i32 {
         let sql_target = SQL_PREPARE_TARGET.load(Ordering::SeqCst);
         if address == sql_target && sql_target != 0 {
             SQL_BREAK_HITS.fetch_add(1, Ordering::SeqCst);
+            let db = (*context).Rcx as usize;
+            if db != 0 {
+                if let Some(handles) = SQL_DB_HANDLES.get() {
+                    if let Ok(mut handles) = handles.lock() {
+                        if handles.len() < 32 && !handles.contains(&db) {
+                            handles.push(db);
+                        }
+                    }
+                }
+            }
             let _ = write_byte(sql_target, SQL_PREPARE_ORIG.load(Ordering::SeqCst) as u8);
             if !STOPPING.load(Ordering::SeqCst) {
-                run_pending_query((*context).Rcx as usize as *mut c_void, true);
+                run_pending_query(db as *mut c_void, true);
             }
             (*context).EFlags |= 0x100;
             return EXCEPTION_CONTINUE_EXECUTION;
@@ -912,6 +934,24 @@ unsafe fn run_pending_query_inner(db: *mut c_void) -> bool {
             }
         }
     };
+    if probe.as_ref().map(|rows| rows.is_empty()).unwrap_or(true) {
+        let handles = SQL_DB_HANDLES
+            .get()
+            .and_then(|handles| handles.lock().ok().map(|handles| handles.clone()))
+            .unwrap_or_default();
+        for handle in handles {
+            if handle == 0 || handle == active_db as usize {
+                continue;
+            }
+            if let Ok(rows) = api.query(handle as *mut c_void, probe_sql) {
+                if !rows.is_empty() {
+                    active_db = handle as *mut c_void;
+                    probe = Ok(rows);
+                    break;
+                }
+            }
+        }
+    }
     if probe.as_ref().map(|rows| rows.is_empty()).unwrap_or(true) {
         if let Some(path) = find_contact_db() {
             let path = path.to_string_lossy().into_owned();
