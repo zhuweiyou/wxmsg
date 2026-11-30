@@ -19,5 +19,9 @@ path = "src/bin/image.rs"
 name = "wxmsg-video"
 path = "src/bin/video.rs"
 
+[[bin]]
+name = "wxmsg-contacts"
+path = "src/bin/contacts.rs"
+
 [dependencies]
 wxmsg = { path = "../wxmsg" }
