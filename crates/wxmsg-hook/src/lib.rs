@@ -952,26 +952,6 @@ unsafe fn run_pending_query_inner(db: *mut c_void) -> bool {
             }
         }
     }
-    if probe.as_ref().map(|rows| rows.is_empty()).unwrap_or(true) {
-        if let Some(path) = find_contact_db() {
-            let path = path.to_string_lossy().into_owned();
-            match crate::sqlite::SqliteApi::open_readonly(base, &path) {
-                Ok(opened) => {
-                    active_db = opened;
-                    probe = match api.query(active_db, probe_sql) {
-                        Ok(rows) => Ok(rows),
-                        Err(error) => {
-                            probe_error = error;
-                            Err("probe failed".to_string())
-                        }
-                    };
-                }
-                Err(error) => open_error = error,
-            }
-        } else {
-            open_error = "contact.db path not found".to_string();
-        }
-    }
     let probe = match probe {
         Ok(rows) if !rows.is_empty() => rows,
         _ => {
