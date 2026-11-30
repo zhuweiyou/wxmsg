@@ -279,25 +279,27 @@ pub fn query_db(db_name: &str, sql: &str) -> Result<String> {
     }
     let id = NEXT_SEND_ID.fetch_add(1, Ordering::SeqCst);
     let (tx, rx) = mpsc::channel();
-    let session = SESSION.lock().map_err(|_| "session 锁异常".to_string())?;
-    let session = session
-        .as_ref()
-        .ok_or_else(|| "尚未注入；请先调用 inject()".to_string())?;
-    session
-        .query_pending
-        .lock()
-        .map_err(|_| "查询会话锁异常".to_string())?
-        .insert(id, tx);
+    let (send_tx, query_pending) = {
+        let session = SESSION.lock().map_err(|_| "session 锁异常".to_string())?;
+        let session = session
+            .as_ref()
+            .ok_or_else(|| "尚未注入；请先调用 inject()".to_string())?;
+        session
+            .query_pending
+            .lock()
+            .map_err(|_| "查询会话锁异常".to_string())?
+            .insert(id, tx);
+        (session.send_tx.clone(), session.query_pending.clone())
+    };
     let frame = proto::encode_query_db(&proto::QueryDbMessage {
         id,
         db_name: db_name.as_bytes().to_vec(),
         sql: sql.as_bytes().to_vec(),
     });
-    session
-        .send_tx
+    send_tx
         .send(frame)
         .map_err(|_| "发送查询请求失败".to_string())?;
-    let _ = session;
+    let _ = query_pending;
     match rx.recv_timeout(Duration::from_secs(15)) {
         Ok(result) if result.ok => Ok(result.json),
         Ok(result) => Err(result.json),
