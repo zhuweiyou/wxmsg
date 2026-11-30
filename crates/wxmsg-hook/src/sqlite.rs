@@ -7,9 +7,20 @@
 use std::collections::BTreeMap;
 use std::ffi::{c_char, c_int, c_void};
 
-pub const SQLITE_PREPARE: usize = 0x5A6C5F0;
-pub const SQLITE_STEP: usize = 0x5A402F0;
+pub const SQLITE_OPEN_V2: usize = 0x5A50720;
+pub const SQLITE_PREPARE: usize = 0x5A40750;
+pub const SQLITE_PREPARE_V3: usize = 0x5A55740;
+pub const SQLITE_STEP: usize = 0x35C77D0;
+pub const SQLITE_DB_HANDLE: usize = 0x5A56090;
 pub const SQLITE_FINALIZE: usize = 0x5A40B80;
+
+/// `sqlite3_api_routines` 函数表在 Weixin.dll 4.2.0.53 中的 RVA。
+pub const API_ROUTINES_RVA: usize = 0x9B9AF40;
+pub const API_INDEX_DB_HANDLE: usize = 55;
+pub const API_INDEX_STEP: usize = 100;
+pub const API_INDEX_PREPARE: usize = 78;
+pub const API_INDEX_PREPARE_V2: usize = 122;
+pub const API_INDEX_PREPARE_V3: usize = 228;
 pub const SQLITE_COLUMN_COUNT: usize = 0x5A41270;
 pub const SQLITE_COLUMN_NAME: usize = 0x5A41900;
 pub const SQLITE_COLUMN_TYPE: usize = 0x5A41870;
@@ -59,6 +70,25 @@ impl SqliteApi {
             column_text: std::mem::transmute(base + SQLITE_COLUMN_TEXT),
             column_bytes: std::mem::transmute(base + SQLITE_COLUMN_BYTES),
         })
+    }
+
+    /// 只读打开一个 SQLite 文件。仅作为无法捕获微信现有句柄时的回退；
+    /// 优先使用微信自己的连接句柄。
+    pub unsafe fn open_readonly(base: usize, path: &str) -> Result<*mut c_void, String> {
+        type OpenV2 = unsafe extern "system" fn(
+            *const c_char,
+            *mut *mut c_void,
+            c_int,
+            *const c_char,
+        ) -> c_int;
+        let open: OpenV2 = std::mem::transmute(base + SQLITE_OPEN_V2);
+        let path = std::ffi::CString::new(path).map_err(|_| "db path contains NUL".to_string())?;
+        let mut db: *mut c_void = std::ptr::null_mut();
+        let rc = open(path.as_ptr(), &mut db, 0x1, std::ptr::null()); // READONLY
+        if rc != SQLITE_OK || db.is_null() {
+            return Err(format!("sqlite3_open_v2 failed rc={rc}"));
+        }
+        Ok(db)
     }
 
     /// 执行只读 SQL，返回列名到字符串值的行。

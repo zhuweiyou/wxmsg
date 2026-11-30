@@ -10,7 +10,7 @@
 #![allow(non_snake_case)]
 
 use std::collections::{BTreeMap, VecDeque};
-use std::ffi::{c_void, OsString};
+use std::ffi::{c_char, c_int, c_void, OsString};
 use std::os::windows::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
@@ -85,6 +85,13 @@ static RECV_TARGET: AtomicUsize = AtomicUsize::new(0);
 static RECV_ORIG: AtomicU32 = AtomicU32::new(0);
 static SQL_PREPARE_TARGET: AtomicUsize = AtomicUsize::new(0);
 static SQL_PREPARE_ORIG: AtomicU32 = AtomicU32::new(0);
+static SQL_BREAK_HITS: AtomicUsize = AtomicUsize::new(0);
+static SQL_API_TABLE: AtomicUsize = AtomicUsize::new(0);
+static SQL_PREPARE_V1_ORIG: AtomicUsize = AtomicUsize::new(0);
+static SQL_PREPARE_V2_ORIG: AtomicUsize = AtomicUsize::new(0);
+static SQL_PREPARE_V3_ORIG: AtomicUsize = AtomicUsize::new(0);
+static SQL_STEP_ORIG: AtomicUsize = AtomicUsize::new(0);
+static SQL_DB_HANDLE_FN: AtomicUsize = AtomicUsize::new(0);
 static RESULT_PIPE: AtomicUsize = AtomicUsize::new(0);
 static QUERY_REQUEST: OnceLock<Mutex<Option<proto::QueryDbMessage>>> = OnceLock::new();
 static STATUS0: AtomicU32 = AtomicU32::new(0);
@@ -209,6 +216,9 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
     VIDCTOR_OK.store(vid_ok, Ordering::SeqCst);
 
     BASE.store(base, Ordering::SeqCst);
+    // 4.2.0.53 的 SQLite API 表 hook 尚未在隔离环境通过安全验证；
+    // 默认关闭，避免错误函数指针导致微信崩溃。
+    // install_sqlite_table_hooks(base);
     SEND_TARGET.store(send_target, Ordering::SeqCst);
     SEND_ORIG.store(send_orig as u32, Ordering::SeqCst);
     RECV_TARGET.store(recv_target, Ordering::SeqCst);
@@ -230,16 +240,8 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
         fail_and_unload(recv_pipe, send_pipe, "cannot write hook bytes", hinst);
     }
 
-    // 只读 SQLite 查询入口：在微信自己的 sqlite3_prepare 上设一个断点，
-    // 当宿主有 pending query 时，用同一个 db handle 在该线程执行 SELECT。
-    let sql_target = base + sqlite::SQLITE_PREPARE;
-    if readable(sql_target as *const u8, 1) {
-        let original = *(sql_target as *const u8);
-        if write_byte(sql_target, 0xCC) {
-            SQL_PREPARE_TARGET.store(sql_target, Ordering::SeqCst);
-            SQL_PREPARE_ORIG.store(original as u32, Ordering::SeqCst);
-        }
-    }
+    // SQLite prepare 钩子暂不启用：4.2.0.53 的函数地址尚未通过安全验证，
+    // 错误地址会直接把微信打崩。当前查询请求只走只读 open 回退，失败则返回错误。
     RESULT_PIPE.store(recv_pipe as usize, Ordering::SeqCst);
 
     if !write_frame(recv_pipe, &proto::encode_ready()) {
@@ -265,6 +267,7 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
     }
 
     STOPPING.store(true, Ordering::SeqCst);
+    restore_sqlite_table_hooks();
     write_byte(send_target, send_orig);
     write_byte(recv_target, recv_orig);
     let sql_target = SQL_PREPARE_TARGET.load(Ordering::SeqCst);
@@ -394,6 +397,9 @@ fn poll_send_pipe(pipe: HANDLE, buffer: &mut Vec<u8>) -> bool {
                         if let Ok(mut request) = request.lock() {
                             *request = Some(message);
                         }
+                    }
+                    unsafe {
+                        run_pending_query(std::ptr::null_mut(), false);
                     }
                 }
             }
@@ -560,9 +566,10 @@ unsafe extern "system" fn veh(info: *mut EXCEPTION_POINTERS) -> i32 {
 
         let sql_target = SQL_PREPARE_TARGET.load(Ordering::SeqCst);
         if address == sql_target && sql_target != 0 {
+            SQL_BREAK_HITS.fetch_add(1, Ordering::SeqCst);
             let _ = write_byte(sql_target, SQL_PREPARE_ORIG.load(Ordering::SeqCst) as u8);
             if !STOPPING.load(Ordering::SeqCst) {
-                run_pending_query((*context).Rcx as usize as *mut c_void);
+                run_pending_query((*context).Rcx as usize as *mut c_void, true);
             }
             (*context).EFlags |= 0x100;
             return EXCEPTION_CONTINUE_EXECUTION;
@@ -600,30 +607,285 @@ unsafe extern "system" fn veh(info: *mut EXCEPTION_POINTERS) -> i32 {
     EXCEPTION_CONTINUE_SEARCH
 }
 
-unsafe fn run_pending_query(db: *mut c_void) {
+unsafe extern "system" fn sqlite_prepare_v3_hook(
+    db: *mut c_void,
+    sql: *const c_char,
+    n_byte: c_int,
+    flags: u32,
+    stmt: *mut *mut c_void,
+    tail: *mut *const c_char,
+) -> c_int {
+    let original = SQL_PREPARE_V3_ORIG.load(Ordering::SeqCst);
+    if original == 0 {
+        return 1;
+    }
+    let f: unsafe extern "system" fn(
+        *mut c_void,
+        *const c_char,
+        c_int,
+        u32,
+        *mut *mut c_void,
+        *mut *const c_char,
+    ) -> c_int = std::mem::transmute(original);
+    let rc = f(db, sql, n_byte, flags, stmt, tail);
+    if !STOPPING.load(Ordering::SeqCst) {
+        run_pending_query(db, false);
+    }
+    rc
+}
+
+unsafe extern "system" fn sqlite_prepare_v2_hook(
+    db: *mut c_void,
+    sql: *const c_char,
+    n_byte: c_int,
+    stmt: *mut *mut c_void,
+    tail: *mut *const c_char,
+) -> c_int {
+    let original = SQL_PREPARE_V2_ORIG.load(Ordering::SeqCst);
+    if original == 0 {
+        return 1;
+    }
+    let f: unsafe extern "system" fn(
+        *mut c_void,
+        *const c_char,
+        c_int,
+        *mut *mut c_void,
+        *mut *const c_char,
+    ) -> c_int = std::mem::transmute(original);
+    let rc = f(db, sql, n_byte, stmt, tail);
+    if !STOPPING.load(Ordering::SeqCst) {
+        run_pending_query(db, false);
+    }
+    rc
+}
+
+unsafe extern "system" fn sqlite_prepare_v1_hook(
+    db: *mut c_void,
+    sql: *const c_char,
+    n_byte: c_int,
+    stmt: *mut *mut c_void,
+    tail: *mut *const c_char,
+) -> c_int {
+    let original = SQL_PREPARE_V1_ORIG.load(Ordering::SeqCst);
+    if original == 0 {
+        return 1;
+    }
+    let f: unsafe extern "system" fn(
+        *mut c_void,
+        *const c_char,
+        c_int,
+        *mut *mut c_void,
+        *mut *const c_char,
+    ) -> c_int = std::mem::transmute(original);
+    let rc = f(db, sql, n_byte, stmt, tail);
+    if !STOPPING.load(Ordering::SeqCst) {
+        run_pending_query(db, false);
+    }
+    rc
+}
+
+unsafe extern "system" fn sqlite_step_hook(stmt: *mut c_void) -> c_int {
+    let original = SQL_STEP_ORIG.load(Ordering::SeqCst);
+    if original == 0 {
+        return 1;
+    }
+    let f: unsafe extern "system" fn(*mut c_void) -> c_int = std::mem::transmute(original);
+    let rc = f(stmt);
+    let db_handle_fn = SQL_DB_HANDLE_FN.load(Ordering::SeqCst);
+    if db_handle_fn != 0 {
+        let get_db: unsafe extern "system" fn(*mut c_void) -> *mut c_void =
+            std::mem::transmute(db_handle_fn);
+        let db = get_db(stmt);
+        if !db.is_null() && !STOPPING.load(Ordering::SeqCst) {
+            run_pending_query(db, false);
+        }
+    }
+    rc
+}
+
+unsafe fn write_api_entry(table: usize, index: usize, value: usize) -> bool {
+    let slot = (table + index * std::mem::size_of::<usize>()) as *mut usize;
+    let mut old = 0u32;
+    if VirtualProtect(
+        slot as *const c_void,
+        std::mem::size_of::<usize>(),
+        PAGE_READWRITE,
+        &mut old,
+    ) == 0
+    {
+        return false;
+    }
+    *slot = value;
+    let mut ignored = 0u32;
+    let _ = VirtualProtect(
+        slot as *const c_void,
+        std::mem::size_of::<usize>(),
+        old,
+        &mut ignored,
+    );
+    true
+}
+
+unsafe fn install_sqlite_table_hooks(base: usize) {
+    let table = base + crate::sqlite::API_ROUTINES_RVA;
+    if !readable(table as *const u8, 0x800) {
+        return;
+    }
+    SQL_API_TABLE.store(table, Ordering::SeqCst);
+
+    let entries = [
+        (
+            crate::sqlite::API_INDEX_PREPARE,
+            &SQL_PREPARE_V1_ORIG,
+            sqlite_prepare_v1_hook as *const () as usize,
+        ),
+        (
+            crate::sqlite::API_INDEX_PREPARE_V2,
+            &SQL_PREPARE_V2_ORIG,
+            sqlite_prepare_v2_hook as *const () as usize,
+        ),
+        (
+            crate::sqlite::API_INDEX_PREPARE_V3,
+            &SQL_PREPARE_V3_ORIG,
+            sqlite_prepare_v3_hook as *const () as usize,
+        ),
+        (
+            crate::sqlite::API_INDEX_STEP,
+            &SQL_STEP_ORIG,
+            sqlite_step_hook as *const () as usize,
+        ),
+    ];
+    for (index, original_slot, hook) in entries {
+        let slot = (table + index * std::mem::size_of::<usize>()) as *const usize;
+        let original = *slot;
+        if original == 0 {
+            continue;
+        }
+        original_slot.store(original, Ordering::SeqCst);
+        if !write_api_entry(table, index, hook) {
+            original_slot.store(0, Ordering::SeqCst);
+        }
+    }
+    let db_handle_slot =
+        (table + crate::sqlite::API_INDEX_DB_HANDLE * std::mem::size_of::<usize>()) as *const usize;
+    SQL_DB_HANDLE_FN.store(*db_handle_slot, Ordering::SeqCst);
+}
+
+unsafe fn restore_sqlite_table_hooks() {
+    let table = SQL_API_TABLE.load(Ordering::SeqCst);
+    if table == 0 {
+        return;
+    }
+    let entries = [
+        (crate::sqlite::API_INDEX_PREPARE, SQL_PREPARE_V1_ORIG.load(Ordering::SeqCst)),
+        (crate::sqlite::API_INDEX_PREPARE_V2, SQL_PREPARE_V2_ORIG.load(Ordering::SeqCst)),
+        (crate::sqlite::API_INDEX_PREPARE_V3, SQL_PREPARE_V3_ORIG.load(Ordering::SeqCst)),
+        (crate::sqlite::API_INDEX_STEP, SQL_STEP_ORIG.load(Ordering::SeqCst)),
+    ];
+    for (index, original) in entries {
+        if original != 0 {
+            let _ = write_api_entry(table, index, original);
+        }
+    }
+    SQL_API_TABLE.store(0, Ordering::SeqCst);
+}
+
+unsafe fn run_pending_query(db: *mut c_void, from_veh: bool) {
+    let sql_target = SQL_PREPARE_TARGET.load(Ordering::SeqCst);
+    let sql_orig = SQL_PREPARE_ORIG.load(Ordering::SeqCst) as u8;
+    if sql_target != 0 && *(sql_target as *const u8) == 0xCC {
+        let _ = write_byte(sql_target, sql_orig);
+    }
+    let result = run_pending_query_inner(db);
+    if !from_veh && sql_target != 0 {
+        let _ = write_byte(sql_target, 0xCC);
+    }
+    let _ = result;
+}
+
+unsafe fn run_pending_query_inner(db: *mut c_void) -> bool {
     let Some(request) = QUERY_REQUEST
         .get()
         .and_then(|request| request.lock().ok().and_then(|request| request.clone()))
     else {
-        return;
+        return false;
     };
     let base = BASE.load(Ordering::SeqCst);
     let Some(api) = crate::sqlite::SqliteApi::from_base(base) else {
-        return;
+        return false;
     };
-    // 只接受当前连接里确实有 contact/chat_room 表的句柄，避免把查询
-    // 投到 message/*.db 等其他 SQLite 连接上。
+    let mut active_db = db;
     let probe_sql =
         "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('contact','chat_room')";
-    let probe = match api.query(db, probe_sql) {
-        Ok(rows) => rows,
-        Err(_) => return,
+    let mut open_error = String::new();
+    let mut probe_error = String::new();
+    let mut probe = if active_db.is_null() {
+        Err("null db".to_string())
+    } else {
+        match api.query(active_db, probe_sql) {
+            Ok(rows) => Ok(rows),
+            Err(error) => {
+                probe_error = error;
+                Err("probe failed".to_string())
+            }
+        }
     };
-    if probe.is_empty() {
-        return;
+    if probe.as_ref().map(|rows| rows.is_empty()).unwrap_or(true) {
+        if let Some(path) = find_contact_db() {
+            let path = path.to_string_lossy().into_owned();
+            match crate::sqlite::SqliteApi::open_readonly(base, &path) {
+                Ok(opened) => {
+                    active_db = opened;
+                    probe = match api.query(active_db, probe_sql) {
+                        Ok(rows) => Ok(rows),
+                        Err(error) => {
+                            probe_error = error;
+                            Err("probe failed".to_string())
+                        }
+                    };
+                }
+                Err(error) => open_error = error,
+            }
+        } else {
+            open_error = "contact.db path not found".to_string();
+        }
     }
+    let probe = match probe {
+        Ok(rows) if !rows.is_empty() => rows,
+        _ => {
+            if let Some(request_slot) = QUERY_REQUEST.get() {
+                if let Ok(mut request_slot) = request_slot.lock() {
+                    let _ = request_slot.take();
+                }
+            }
+            let detail = if !open_error.is_empty() {
+                open_error
+            } else if !probe_error.is_empty() {
+                probe_error
+            } else {
+                "no contact/chat_room sqlite handle available".to_string()
+            };
+            let detail = format!(
+                "{} (prepare_hits={}, prepare_target={:#x})",
+                detail,
+                SQL_BREAK_HITS.load(Ordering::SeqCst),
+                SQL_PREPARE_TARGET.load(Ordering::SeqCst)
+            );
+            let response = proto::QueryDbResult {
+                id: request.id,
+                ok: false,
+                json: format!("{{\"error\":\"{}\"}}", json_escape(&detail)).into_bytes(),
+            };
+            let pipe = RESULT_PIPE.load(Ordering::SeqCst) as HANDLE;
+            if !pipe.is_null() {
+                let _ = write_frame(pipe, &proto::encode_query_result(&response));
+            }
+            return false;
+        }
+    };
+    drop(probe);
     let sql = String::from_utf8_lossy(&request.sql).into_owned();
-    let result = api.query(db, &sql);
+    let result = api.query(active_db, &sql);
     let (ok, json) = match result {
         Ok(rows) => (true, rows_to_json(&rows)),
         Err(error) => (false, format!("{{\"error\":\"{}\"}}", json_escape(&error))),
@@ -642,6 +904,32 @@ unsafe fn run_pending_query(db: *mut c_void) {
     if !pipe.is_null() {
         let _ = write_frame(pipe, &proto::encode_query_result(&response));
     }
+    true
+}
+
+fn find_contact_db() -> Option<PathBuf> {
+    if let Some(path) = std::env::var_os("WXMSG_CONTACT_DB") {
+        let path = PathBuf::from(path);
+        if path.is_file() {
+            return Some(path);
+        }
+    }
+    let home = std::env::var_os("USERPROFILE")?;
+    let root = PathBuf::from(home).join("xwechat_files");
+    let mut best: Option<(std::time::SystemTime, PathBuf)> = None;
+    for entry in std::fs::read_dir(root).ok()?.flatten() {
+        let candidate = entry.path().join("db_storage").join("contact").join("contact.db");
+        if !candidate.is_file() {
+            continue;
+        }
+        let modified = std::fs::metadata(&candidate)
+            .and_then(|metadata| metadata.modified())
+            .unwrap_or(std::time::UNIX_EPOCH);
+        if best.as_ref().map(|(time, _)| modified > *time).unwrap_or(true) {
+            best = Some((modified, candidate));
+        }
+    }
+    best.map(|(_, path)| path)
 }
 
 fn rows_to_json(rows: &[BTreeMap<String, String>]) -> String {
