@@ -3,12 +3,16 @@
 //! 配置由 `config.rs` 读写，Windows 通过 `wxmsg-http` 控制真实 Hook；
 //! 其他平台使用预览后端，只展示界面。
 
+// Windows 上以 GUI 子系统启动，避免双击时额外弹出命令行窗口。
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
 mod backend;
 mod config;
 
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 
 use config::AppConfig;
 use serde_json::{json, Value};
@@ -28,6 +32,8 @@ struct WebApp {
     service: Option<backend::Service>,
     status: backend::ServiceStatus,
     log: String,
+    /// 后台线程完成回调测试后写入，snapshot 每轮取出并回传前端。
+    test_results: Arc<Mutex<Vec<Value>>>,
 }
 
 impl WebApp {
@@ -48,6 +54,7 @@ impl WebApp {
             service: None,
             status: backend::ServiceStatus::default(),
             log,
+            test_results: Arc::new(Mutex::new(Vec::new())),
         };
         app.log_line(format!("配置文件: {}", app.config_path.display()));
         if !app.config_path.exists() {
@@ -133,6 +140,53 @@ impl WebApp {
         result
     }
 
+    /// 向回调地址发一条测试消息。
+    ///
+    /// 必须在 Rust 侧发起：WebView 里的 `fetch` 会被 CORS 拦下（即便是 localhost）。
+    /// 结果先入队，由下一轮 `snapshot` 带回前端。
+    fn test_callback(&mut self, id: String, url: String) {
+        if !url.starts_with("http://") {
+            self.log_line(format!("回调测试失败: 不支持的地址 {url}"));
+            if let Ok(mut queue) = self.test_results.lock() {
+                queue.push(json!({
+                    "id": id,
+                    "ok": false,
+                    "status": 0,
+                    "error": "只支持 http:// 地址（https 暂不支持）",
+                }));
+            }
+            return;
+        }
+        self.log_line(format!("回调测试: {url}"));
+
+        let body = serde_json::to_vec(&json!({
+            "type": 1,
+            "from": "wxmsg-test",
+            "content": "wxmsg 回调连通性测试",
+            "msg_id": 0,
+            "timestamp": 0,
+        }))
+        .unwrap_or_default();
+
+        let results = self.test_results.clone();
+        std::thread::spawn(move || {
+            let payload = match post_json(&url, &body) {
+                Ok(status) => json!({
+                    "id": id,
+                    "ok": (200..300).contains(&status),
+                    "status": status,
+                    "error": "",
+                }),
+                Err(error) => json!({
+                    "id": id, "ok": false, "status": 0, "error": error,
+                }),
+            };
+            if let Ok(mut queue) = results.lock() {
+                queue.push(payload);
+            }
+        });
+    }
+
     fn handle_command(&mut self, command: &str, payload: &Value) -> Option<(String, String)> {
         let result: Result<&str, String> = match command {
             "sync" | "get_state" => Ok(""),
@@ -142,13 +196,43 @@ impl WebApp {
                 let Some(config) = payload.get("config") else {
                     return Some(("danger".to_string(), "缺少配置内容".to_string()));
                 };
+                let silent = payload
+                    .get("silent")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
                 match serde_json::from_value::<AppConfig>(config.clone()) {
                     Ok(config) => {
                         if let Err(error) = config.save(&self.config_path) {
-                            Err(error)
+                            return Some(("danger".to_string(), error.to_string()));
+                        }
+                        // 判断哪些改动需要重启服务
+                        let restart_needed = self
+                            .server
+                            .as_ref()
+                            .map(|server| {
+                                let addr = server.addr();
+                                let want_host = if config.host.trim().is_empty() {
+                                    "127.0.0.1"
+                                } else {
+                                    config.host.trim()
+                                };
+                                addr.ip().to_string() != want_host || addr.port() != config.port
+                            })
+                            .unwrap_or(false);
+
+                        self.config = config;
+                        // 统一应用可热更项：token + 回调列表
+                        if let Some(service) = &self.service {
+                            service.update_token(self.config.effective_token());
+                            service.update_callbacks(self.config.effective_callback_urls());
+                        }
+                        self.log_line(format!("配置已保存: {}", self.config_path.display()));
+
+                        if silent {
+                            Ok("")
+                        } else if restart_needed {
+                            Ok("已保存。端口/监听地址改动需重启服务才生效")
                         } else {
-                            self.config = config;
-                            self.log_line(format!("配置已保存: {}", self.config_path.display()));
                             Ok("配置已保存")
                         }
                     }
@@ -167,6 +251,35 @@ impl WebApp {
             "unlisten" => self
                 .with_service(|service| service.stop_listen())
                 .map(|_| "已取消监听"),
+            "test_callback" => {
+                // 由 Rust 侧直接发 HTTP 请求，绕开 WebView 的 CORS 限制。
+                let id = payload
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string();
+                let url = payload
+                    .get("url")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string();
+                self.test_callback(id, url);
+                Ok("")
+            }
+            "copy_text" => {
+                let text = payload
+                    .get("text")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string();
+                if text.is_empty() {
+                    Err("没有可复制的内容".to_string())
+                } else {
+                    copy_to_clipboard(&text)
+                        .map(|_| "已复制")
+                        .map_err(|error| format!("复制失败：{error}"))
+                }
+            }
             other => Err(format!("未知命令: {other}")),
         };
 
@@ -186,15 +299,34 @@ impl WebApp {
             .as_ref()
             .map(|service| service.recent_messages(100))
             .unwrap_or_default();
+        let callback_list = self
+            .service
+            .as_ref()
+            .map(|service| service.callback_urls())
+            .unwrap_or_default();
+        let addr = self
+            .server
+            .as_ref()
+            .map(|server| format!("{}", server.addr()))
+            .unwrap_or_else(|| "—".to_string());
         let notice = notice.map(|(level, text)| json!({"level": level, "text": text}));
+        // 取出后台线程完成的回调测试结果（取完即清空）
+        let test_results: Vec<Value> = self
+            .test_results
+            .lock()
+            .map(|mut queue| queue.drain(..).collect())
+            .unwrap_or_default();
         json!({
             "type": "state",
             "config": self.config,
             "status": self.status,
+            "callback_list": callback_list,
+            "addr": addr,
             "messages": messages,
             "server_running": self.server.is_some(),
             "log": self.log,
             "notice": notice,
+            "test_results": test_results,
         })
     }
 }
@@ -210,6 +342,123 @@ impl Drop for WebApp {
             let _ = server.stop();
         }
     }
+}
+
+/// 向指定 http 地址 POST 一段 JSON，返回状态码。
+///
+/// 手写最简 HTTP/1.1，避免给 GUI 引入 async 运行时依赖。
+#[cfg(windows)]
+fn post_json(url: &str, body: &[u8]) -> Result<u16, String> {
+    use std::io::{Read, Write};
+    use std::net::TcpStream;
+    use std::time::Duration;
+
+    if !url.starts_with("http://") {
+        return Err("只支持 http:// 地址".to_string());
+    }
+    let rest = &url["http://".len()..];
+    let (host_port, path) = match rest.find('/') {
+        Some(index) => (&rest[..index], &rest[index..]),
+        None => (rest, "/"),
+    };
+    let addr = if host_port.contains(':') {
+        host_port.to_string()
+    } else {
+        format!("{host_port}:80")
+    };
+
+    let mut stream =
+        TcpStream::connect(&addr).map_err(|error| format!("连接 {addr} 失败: {error}"))?;
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(8)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(8)));
+
+    let request = format!(
+        "POST {path} HTTP/1.1\r\nHost: {host_port}\r\nContent-Type: application/json\r\n\
+         Content-Length: {}\r\nConnection: close\r\nUser-Agent: wxmsg-gui\r\n\r\n",
+        body.len()
+    );
+    stream
+        .write_all(request.as_bytes())
+        .and_then(|_| stream.write_all(body))
+        .map_err(|error| format!("发送失败: {error}"))?;
+
+    let mut response = Vec::new();
+    let _ = stream.read_to_end(&mut response);
+    let head = String::from_utf8_lossy(&response);
+    head.lines()
+        .next()
+        .and_then(|line| line.split_whitespace().nth(1))
+        .and_then(|code| code.parse::<u16>().ok())
+        .ok_or_else(|| "响应格式无效".to_string())
+}
+
+#[cfg(not(windows))]
+fn post_json(_url: &str, _body: &[u8]) -> Result<u16, String> {
+    Err("当前平台仅用于查看 GUI".to_string())
+}
+
+/// 把文本写入 Windows 剪贴板（CF_UNICODETEXT）。
+#[cfg(windows)]
+fn copy_to_clipboard(text: &str) -> Result<(), String> {
+    use std::ptr;
+    extern "system" {
+        fn OpenClipboard(hwnd: *mut core::ffi::c_void) -> i32;
+        fn EmptyClipboard() -> i32;
+        fn CloseClipboard() -> i32;
+        fn GlobalAlloc(flags: u32, bytes: usize) -> *mut core::ffi::c_void;
+        fn GlobalLock(handle: *mut core::ffi::c_void) -> *mut core::ffi::c_void;
+        fn GlobalUnlock(handle: *mut core::ffi::c_void) -> i32;
+        fn GlobalFree(handle: *mut core::ffi::c_void) -> *mut core::ffi::c_void;
+        fn SetClipboardData(format: u32, handle: *mut core::ffi::c_void) -> *mut core::ffi::c_void;
+    }
+    const CF_UNICODETEXT: u32 = 13;
+    const GMEM_MOVEABLE: u32 = 0x0002;
+
+    let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
+    let bytes = wide.len() * std::mem::size_of::<u16>();
+
+    unsafe {
+        // 剪贴板可能被别的程序占用，重试几次
+        let mut opened = false;
+        for _ in 0..10 {
+            if OpenClipboard(ptr::null_mut()) != 0 {
+                opened = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(30));
+        }
+        if !opened {
+            return Err("无法打开剪贴板（可能被其它程序占用）".to_string());
+        }
+
+        let handle = GlobalAlloc(GMEM_MOVEABLE, bytes);
+        if handle.is_null() {
+            CloseClipboard();
+            return Err("分配剪贴板内存失败".to_string());
+        }
+        let locked = GlobalLock(handle) as *mut u16;
+        if locked.is_null() {
+            GlobalFree(handle);
+            CloseClipboard();
+            return Err("锁定剪贴板内存失败".to_string());
+        }
+        ptr::copy_nonoverlapping(wide.as_ptr(), locked, wide.len());
+        GlobalUnlock(handle);
+
+        EmptyClipboard();
+        if SetClipboardData(CF_UNICODETEXT, handle).is_null() {
+            GlobalFree(handle);
+            CloseClipboard();
+            return Err("写入剪贴板失败".to_string());
+        }
+        CloseClipboard();
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn copy_to_clipboard(_text: &str) -> Result<(), String> {
+    Err("当前平台仅用于查看 GUI".to_string())
 }
 
 fn send_state(app: &Rc<RefCell<WebApp>>, slot: &WebViewSlot, notice: Option<(String, String)>) {
@@ -246,6 +495,37 @@ fn handle_ipc(app: &Rc<RefCell<WebApp>>, slot: &WebViewSlot, body: &str) {
     send_state(app, slot, notice);
 }
 
+/// 窗口图标：直接用 build 时嵌入的 256×256 PNG 解码，不走 Win32 资源 API。
+///
+/// 早前版本用 `LoadIconW` + `DrawIconEx` 取图标，在部分环境下会让进程启动即退出；
+/// 这里改成纯内存解码，稳定且不依赖资源 ID。
+fn load_window_icon() -> Option<tao::window::Icon> {
+    const ICON_PNG: &[u8] = include_bytes!("../assets/wxmsg_icon_256.png");
+
+    let decoder = png::Decoder::new(ICON_PNG);
+    let mut reader = decoder.read_info().ok()?;
+    let mut buffer = vec![0; reader.output_buffer_size()];
+    let info = reader.next_frame(&mut buffer).ok()?;
+
+    // 统一成 RGBA8
+    let rgba = match info.color_type {
+        png::ColorType::Rgba => {
+            buffer.truncate(info.buffer_size());
+            buffer
+        }
+        png::ColorType::Rgb => {
+            let mut out = Vec::with_capacity((info.width * info.height * 4) as usize);
+            for chunk in buffer.chunks_exact(3) {
+                out.extend_from_slice(&[chunk[0], chunk[1], chunk[2], 255]);
+            }
+            out
+        }
+        _ => return None,
+    };
+
+    tao::window::Icon::from_rgba(rgba, info.width, info.height).ok()
+}
+
 fn default_config_path() -> PathBuf {
     if let Some(path) = std::env::var_os("WXMSG_CONFIG") {
         return PathBuf::from(path);
@@ -264,11 +544,15 @@ fn default_config_path() -> PathBuf {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let event_loop = EventLoop::new();
-    let window = WindowBuilder::new()
+    let mut builder = WindowBuilder::new()
         .with_title("wxmsg")
-        .with_inner_size(LogicalSize::new(980.0, 700.0))
-        .with_min_inner_size(LogicalSize::new(860.0, 600.0))
-        .build(&event_loop)?;
+        .with_inner_size(LogicalSize::new(1180.0, 780.0))
+        .with_min_inner_size(LogicalSize::new(920.0, 620.0));
+    // 任务栏/标题栏图标：从 exe 自身资源里读，和嵌入的 ICO 保持一致
+    if let Some(icon) = load_window_icon() {
+        builder = builder.with_window_icon(Some(icon));
+    }
+    let window = builder.build(&event_loop)?;
 
     let app = Rc::new(RefCell::new(WebApp::new()));
     let slot: WebViewSlot = Rc::new(RefCell::new(None));

@@ -31,12 +31,18 @@ pub(crate) struct AppState {
     injected: AtomicBool,
     listener_id: Arc<AtomicU64>,
     next_seq: Arc<AtomicU64>,
-    token: Option<String>,
-    callback_queues: Vec<Arc<CallbackQueue>>,
+    token: Arc<std::sync::RwLock<Option<String>>>,
+    /// 回调队列与地址支持运行时热更新（改配置后无需重启服务）。
+    callbacks: Arc<Mutex<CallbackSet>>,
     recent_messages: Arc<Mutex<VecDeque<crate::MessageRecord>>>,
     connection_limit: Arc<tokio::sync::Semaphore>,
     inject_lock: Mutex<()>,
     listen_lock: Mutex<()>,
+}
+
+/// 一组「URL → 队列」的配对，整体可替换。
+pub(crate) struct CallbackSet {
+    entries: Vec<(String, Arc<CallbackQueue>)>,
 }
 
 /// 带 HTTP 状态码的业务错误。
@@ -63,22 +69,58 @@ impl ApiError {
 
 impl AppState {
     pub(crate) fn new(token: Option<String>, callback_urls: Vec<String>) -> Self {
-        let callback_queues = callback_urls
-            .into_iter()
-            .map(crate::callback::start_worker)
+        let entries = callback_urls
+            .iter()
+            .cloned()
+            .map(|url| {
+                let queue = crate::callback::start_worker(url.clone());
+                (url, queue)
+            })
             .collect();
         Self {
             started: Instant::now(),
             injected: AtomicBool::new(false),
             listener_id: Arc::new(AtomicU64::new(0)),
             next_seq: Arc::new(AtomicU64::new(1)),
-            token,
-            callback_queues,
+            token: Arc::new(std::sync::RwLock::new(token)),
+            callbacks: Arc::new(Mutex::new(CallbackSet { entries })),
             recent_messages: Arc::new(Mutex::new(VecDeque::new())),
             connection_limit: Arc::new(tokio::sync::Semaphore::new(MAX_CONNECTIONS)),
             inject_lock: Mutex::new(()),
             listen_lock: Mutex::new(()),
         }
+    }
+
+    /// 运行时热更新回调地址列表（改配置后无需重启服务）。
+    ///
+    /// 未变化的地址沿用原队列（不清空其缓冲），新增的建新队列，移除的关闭旧队列。
+    pub(crate) fn update_callback_urls(&self, urls: Vec<String>) {
+        let mut guard = match self.callbacks.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        let old = std::mem::replace(&mut guard.entries, Vec::new());
+        let mut reused: Vec<(String, Arc<CallbackQueue>)> = Vec::new();
+        let mut new_entries: Vec<(String, Arc<CallbackQueue>)> = Vec::new();
+
+        for url in urls {
+            if let Some(pos) = old.iter().position(|(u, _)| u == &url) {
+                let queue = old[pos].1.clone();
+                reused.push((url.clone(), queue.clone()));
+                new_entries.push((url, queue));
+            } else {
+                let queue = crate::callback::start_worker(url.clone());
+                new_entries.push((url, queue));
+            }
+        }
+
+        // 关闭被移除的队列
+        for (url, queue) in old {
+            if !reused.iter().any(|(u, _)| u == &url) {
+                queue.shutdown();
+            }
+        }
+        guard.entries = new_entries;
     }
 
     /// 仅注入 Hook，不注册消息订阅。重复注入返回 409。
@@ -152,8 +194,9 @@ impl AppState {
     }
 
     /// 唯一的消息消费线程：只做回调队列投递，不做网络 I/O。
+    /// 唯一的消息消费线程：只做回调队列投递，不做网络 I/O。
     fn start_message_pump(&self, subscription: wxmsg::Subscription) {
-        let callback_queues = self.callback_queues.clone();
+        let callbacks = self.callbacks.clone();
         let recent_messages = self.recent_messages.clone();
         let next_seq = self.next_seq.clone();
         let listener_id = self.listener_id.clone();
@@ -177,8 +220,11 @@ impl AppState {
                     eprintln!("[wxmsg-http] 回调消息序列化失败");
                     continue;
                 };
-                for callback in &callback_queues {
-                    callback.push(body.clone());
+                // 每轮重新读队列列表，热更新后立即生效
+                if let Ok(guard) = callbacks.lock() {
+                    for (_, callback) in &guard.entries {
+                        callback.push(body.clone());
+                    }
                 }
             }
             listener_id.store(0, Ordering::SeqCst);
@@ -231,11 +277,37 @@ impl AppState {
     }
 
     pub(crate) fn queued(&self) -> usize {
-        self.callback_queues.iter().map(|queue| queue.len()).sum()
+        let guard = match self.callbacks.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        guard.entries.iter().map(|(_, queue)| queue.len()).sum()
     }
 
     pub(crate) fn callback_count(&self) -> usize {
-        self.callback_queues.len()
+        let guard = match self.callbacks.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        guard.entries.len()
+    }
+
+    /// 当前启用的回调地址列表，供 GUI 展示。
+    pub(crate) fn callback_urls(&self) -> Vec<String> {
+        let guard = match self.callbacks.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        guard.entries.iter().map(|(url, _)| url.clone()).collect()
+    }
+
+    /// 运行时热更新 token（改配置后立即生效，无需重启服务）。
+    pub(crate) fn update_token(&self, token: Option<String>) {
+        let mut guard = match self.token.write() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        *guard = token;
     }
 
     pub(crate) fn recent_messages(&self, limit: usize) -> Vec<crate::MessageRecord> {
@@ -254,8 +326,10 @@ impl AppState {
 
 impl Drop for AppState {
     fn drop(&mut self) {
-        for queue in &self.callback_queues {
-            queue.shutdown();
+        if let Ok(guard) = self.callbacks.lock() {
+            for (_, queue) in &guard.entries {
+                queue.shutdown();
+            }
         }
     }
 }
@@ -319,7 +393,11 @@ fn apply_common_headers(response: &mut Response) {
 }
 
 fn is_authorized(state: &AppState, request: &Request) -> bool {
-    let Some(expected) = state.token.as_deref() else {
+    let guard = match state.token.read() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    let Some(expected) = guard.as_deref() else {
         return true;
     };
     if let Some(value) = request.headers().get(header::AUTHORIZATION) {
@@ -760,5 +838,44 @@ mod tests {
                 "content": "hello"
             })
         );
+    }
+
+    #[test]
+    fn update_callback_urls_hot_swaps_entries() {
+        let state = AppState::new(
+            None,
+            vec![
+                "http://127.0.0.1:1/a".to_string(),
+                "http://127.0.0.1:1/b".to_string(),
+            ],
+        );
+        assert_eq!(state.callback_count(), 2);
+        assert_eq!(state.callback_urls().len(), 2);
+
+        // 换成 1 个新地址
+        state.update_callback_urls(vec!["http://127.0.0.1:1/c".to_string()]);
+        assert_eq!(state.callback_count(), 1, "热更新后数量应为 1");
+        assert_eq!(
+            state.callback_urls(),
+            vec!["http://127.0.0.1:1/c".to_string()]
+        );
+
+        // 增加到 3 个
+        state.update_callback_urls(vec![
+            "http://127.0.0.1:1/c".to_string(),
+            "http://127.0.0.1:1/d".to_string(),
+            "http://127.0.0.1:1/e".to_string(),
+        ]);
+        assert_eq!(state.callback_count(), 3, "热更新后数量应为 3");
+    }
+
+    #[test]
+    fn update_token_hot_swaps_without_restart() {
+        let state = AppState::new(Some("old".to_string()), Vec::new());
+        assert_eq!(state.token.read().unwrap().as_deref(), Some("old"));
+        state.update_token(Some("new".to_string()));
+        assert_eq!(state.token.read().unwrap().as_deref(), Some("new"));
+        state.update_token(None);
+        assert!(state.token.read().unwrap().is_none());
     }
 }

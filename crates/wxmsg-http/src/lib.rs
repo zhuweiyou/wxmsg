@@ -91,6 +91,21 @@ impl Service {
     pub fn recent_messages(&self, limit: usize) -> Vec<MessageRecord> {
         self.state.recent_messages(limit)
     }
+
+    /// 当前启用的回调地址列表，供 GUI 概览页展示。
+    pub fn callback_urls(&self) -> Vec<String> {
+        self.state.callback_urls()
+    }
+
+    /// 运行时热更新回调地址列表（改配置后无需重启服务）。
+    pub fn update_callbacks(&self, urls: Vec<String>) {
+        self.state.update_callback_urls(urls);
+    }
+
+    /// 运行时热更新 token（改配置后无需重启服务）。
+    pub fn update_token(&self, token: Option<String>) {
+        self.state.update_token(token);
+    }
 }
 
 /// 已启动的 HTTP 服务。停止或 drop 时会关闭监听线程。

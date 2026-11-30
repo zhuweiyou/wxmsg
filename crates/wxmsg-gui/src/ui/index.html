@@ -5,150 +5,1113 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>wxmsg</title>
   <style>__BOOTSTRAP_CSS__</style>
+  
   <style>
-    body { background: #f4f6fb; color: #1f2a3d; }
-    .navbar { min-height: 58px; }
-    .card { border: 1px solid #e4eaf3; border-radius: 12px; }
-    .card-header { background: #fff; border-bottom: 1px solid #edf1f7; padding: .7rem .9rem; }
-    .card-body { padding: .9rem; }
-    .nav-pills .nav-link { color: #536177; border-radius: 8px; padding: .5rem .7rem; font-size: .8rem; text-align: left; }
-    .nav-pills .nav-link:hover { background: #f0f4fb; color: #1f2a3d; }
-    .nav-pills .nav-link.active { background: #2563eb; color: #fff !important; box-shadow: none; }
-    .btn { border-radius: 7px; font-size: .78rem; }
-    .form-control, .form-select { border-radius: 7px; font-size: .78rem; }
-    .form-label { font-size: .72rem; color: #68758b; }
-    .table { font-size: .76rem; }
-    .table > :not(caption) > * > * { padding: .5rem .55rem; }
-    .table thead th { color: #68758b; font-weight: 600; background: #fbfcfe; }
-    .badge { font-weight: 550; }
-  </style></head>
-<body class="bg-body-tertiary">
-  <nav class="navbar bg-white border-bottom">
-    <div class="container-fluid">
-      <div class="d-flex align-items-center gap-2">
-        <span class="badge text-bg-primary fs-6">wx</span>
-        <div>
-          <div class="fw-semibold">wxmsg</div>
-          <div class="text-secondary small">微信消息网关 · Windows 4.2.0.53</div>
-        </div>
+    /* ================================================================
+       设计语言参考：Naive UI 深色主题
+       主色 #5E5CE5 · 圆角 4~8px · 字号 12px · 深色背景 · 细边框
+       ================================================================ */
+    :root {
+      --pri: #5E5CE5;
+      --pri-hover: #7674E9;
+      --pri-active: #4345BF;
+      --pri-weak: rgba(94, 92, 229, .16);
+      --pri-weak-2: rgba(94, 92, 229, .09);
+
+      --bg: #fafafa;
+      --bg-container: #ffffff;
+      --bg-card: #ffffff;
+      --bg-elevated: #ffffff;
+      --bg-input: #ffffff;
+      --bg-hover: rgba(17, 17, 20, .04);
+
+      --line: rgba(17, 17, 20, .15);
+      --line-soft: rgba(17, 17, 20, .08);
+
+      --font: #111114;
+      --font-2: rgba(17, 17, 20, .72);
+      --font-3: rgba(17, 17, 20, .45);
+      --font-4: rgba(17, 17, 20, .32);
+
+      --ok: #5E5CE5;
+      --warn: #d97706;
+      --bad: #d92d3f;
+      --cyan: #0ea5b7;
+
+      --radius-sm: 4px;
+      --radius: 6px;
+      --radius-lg: 8px;
+    }
+
+    * { box-sizing: border-box; }
+
+    ::-webkit-scrollbar { width: 8px; height: 8px; background: transparent; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { border-radius: 4px; background: rgba(17,17,20,.22); border: 2px solid transparent; background-clip: content-box; }
+    ::-webkit-scrollbar-thumb:hover { background: rgba(17,17,20,.42); }
+
+    html, body { height: 100%; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--font);
+      font-family: "Helvetica Neue", Helvetica, "PingFang SC", "Hiragino Sans GB",
+                   "Microsoft YaHei UI", Arial, sans-serif;
+      font-size: 13px;
+      line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+      text-rendering: optimizeLegibility;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    /* ==================== 顶栏 ==================== */
+    .topbar {
+      flex: 0 0 52px;
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      padding: 0 20px;
+      background: #ffffff;
+      border-bottom: 1px solid var(--line-soft);
+    }
+    .brand { display: flex; align-items: center; gap: 10px; flex: 0 0 auto; }
+      .brand-mark {
+      width: 30px; height: 30px;
+      display: block;
+      border-radius: 8px;
+      overflow: hidden;
+      flex: 0 0 auto;
+      line-height: 0;
+    }
+      .brand-mark img { width: 100%; height: 100%; display: block; border-radius: 8px; }
+    .brand-name {
+      font-size: 13px; font-weight: 600;
+      letter-spacing: 1px; line-height: 1.25;
+    }
+    .brand-sub {
+      font-size: 11px; color: var(--font-3);
+      letter-spacing: .5px; line-height: 1.3;
+    }
+
+    .chips { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+    .chip {
+      display: inline-flex; align-items: center; gap: 6px;
+      height: 24px; padding: 0 11px;
+      border-radius: var(--radius-sm);
+      font-size: 11px; font-weight: 500;
+      letter-spacing: .5px;
+      white-space: nowrap;
+      border: 1px solid transparent;
+      transition: .25s;
+    }
+    .chip .dot {
+      width: 6px; height: 6px; border-radius: 50%;
+      background: currentColor; flex: 0 0 auto;
+    }
+
+    .chip.on {
+      color: var(--pri);
+      background: var(--pri-weak);
+      border-color: rgba(94, 92, 229, .28);
+    }
+    .chip.off {
+      color: var(--font-3);
+      background: rgba(17, 17, 20, .03);
+      border-color: var(--line-soft);
+    }
+    .chip.warn {
+      color: var(--warn);
+      background: rgba(238, 144, 50, .12);
+      border-color: rgba(238, 144, 50, .28);
+    }
+
+    /* ==================== 布局 ==================== */
+    .shell {
+      flex: 1 1 auto;
+      min-height: 0;
+      display: grid;
+      grid-template-columns: 192px minmax(0, 1fr);
+    }
+
+    /* ==================== 侧栏 ==================== */
+    .side {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      padding: 14px 10px;
+      background: #fafafa;
+      border-right: 1px solid var(--line-soft);
+      overflow-y: auto;
+    }
+    .side-label {
+      padding: 0 10px;
+      margin: 14px 0 6px;
+      font-size: 10px; font-weight: 600;
+      letter-spacing: 2px; text-transform: uppercase;
+      color: var(--font-4);
+    }
+    .side-label:first-child { margin-top: 0; }
+
+    .nav-btn {
+      display: flex; align-items: center; gap: 9px;
+      width: 100%;
+      padding: 8px 10px;
+      border: 1px solid transparent;
+      border-radius: var(--radius);
+      background: transparent;
+      color: var(--font-2);
+      font-family: inherit;
+      font-size: 12px; font-weight: 500;
+      letter-spacing: 1px;
+      text-align: left;
+      cursor: pointer;
+      transition: .25s;
+      position: relative;
+    }
+    .nav-btn:hover { background: var(--bg-hover); color: var(--font); }
+    .nav-btn.active {
+      background: var(--pri-weak);
+      border-color: rgba(94, 92, 229, .32);
+      color: var(--pri);
+      font-weight: 600;
+    }
+    .nav-btn.active::before {
+      content: '';
+      position: absolute;
+      left: -10px; top: 50%;
+      transform: translateY(-50%);
+      width: 2px; height: 16px;
+      background: var(--pri);
+      border-radius: 0 2px 2px 0;
+    }
+    .nav-btn .ico {
+      flex: 0 0 14px; text-align: center;
+      font-size: 12px; opacity: .8;
+    }
+    .nav-btn .cnt {
+      margin-left: auto;
+      min-width: 18px; height: 17px;
+      padding: 0 5px;
+      display: inline-grid; place-items: center;
+      border-radius: var(--radius-sm);
+      background: rgba(17, 17, 20, .06);
+      color: var(--font-3);
+      font-size: 10px; font-weight: 600;
+    }
+    .nav-btn.active .cnt {
+      background: rgba(94, 92, 229, .28);
+      color: var(--pri);
+    }
+
+    /* ==================== 内容区 ==================== */
+    .main {
+      min-width: 0; min-height: 0;
+      display: flex; flex-direction: column;
+      overflow: hidden;
+      background: var(--bg);
+    }
+    .pane {
+      flex: 1 1 auto; min-height: 0;
+      width: 100%;
+      display: flex; flex-direction: column;
+      overflow: hidden;
+    }
+    .pane[hidden] { display: none !important; }
+
+    .pane-head {
+      flex: 0 0 auto;
+      display: flex; align-items: center; gap: 14px;
+      padding: 18px 22px 14px;
+    }
+      .pane-head > div:first-child {
+        flex: 1 1 auto;
+        min-width: 0;
+      }
+    .pane-head h1 {
+      margin: 0;
+      font-size: 17px; font-weight: 600;
+      letter-spacing: .3px; line-height: 1.35;
+        white-space: nowrap;
+    }
+    .pane-head p {
+      margin: 2px 0 0;
+      font-size: 11px; color: var(--font-3);
+      letter-spacing: .5px;
+    }
+    .pane-actions {
+      margin-left: auto;
+      display: flex; gap: 8px; align-items: center;
+      flex: 0 0 auto;
+    }
+    .pane-scroll {
+      flex: 1 1 auto; min-height: 0;
+        width: 100%;
+      overflow-y: auto;
+      padding: 0 22px 22px;
+    }
+
+    /* ==================== 卡片 ==================== */
+    .card {
+      background: var(--bg-card);
+      border: 1px solid var(--line-soft);
+      border-radius: var(--radius-lg);
+      overflow: hidden;
+      box-shadow: 0 1px 3px rgba(17, 17, 20, .05);
+    }
+    .card + .card { margin-top: 12px; }
+    .card-head {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--line-soft);
+      min-height: 50px;
+    }
+    .wx-card-title {
+      display: inline-flex;
+      align-items: center;
+      height: 22px;
+      font-size: 14px;
+      font-weight: 600;
+      letter-spacing: .2px;
+      line-height: 1;
+      color: var(--font);
+      flex: 0 0 auto;
+      align-self: center;
+    }
+    .wx-card-sub {
+      display: inline-flex;
+      align-items: center;
+      height: 22px;
+      font-size: 14px;
+      font-weight: 400;
+      color: var(--font-3);
+      letter-spacing: .2px;
+      line-height: 1;
+      flex: 0 0 auto;
+      align-self: center;
+    }
+    .card-head .right {
+      margin-left: auto;
+      display: flex;
+      gap: 6px;
+      align-items: center;
+      flex: 0 0 auto;
+    }
+    .card-body { padding: 16px; }
+    .card-body.flush { padding: 0; }
+    .stats {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 12px;
+      margin-bottom: 12px;
+    }
+    .stat {
+      position: relative;
+      padding: 14px 16px;
+      background: var(--bg-card);
+      border: 1px solid var(--line-soft);
+      border-radius: var(--radius-lg);
+      min-height: 88px;
+      display: flex; flex-direction: column;
+      overflow: hidden;
+      box-shadow: 0 1px 3px rgba(17, 17, 20, .05);
+      transition: border-color .25s;
+    }
+    .stat::before {
+      content: '';
+      position: absolute;
+      inset: 0 auto 0 0;
+      width: 2px;
+      background: var(--line);
+    }
+    .stat.s-ok::before { background: var(--pri); box-shadow: 0 0 10px var(--pri); }
+    .stat.s-warn::before { background: var(--warn); box-shadow: 0 0 10px var(--warn); }
+    .stat.s-off::before { background: rgba(17,17,20,.12); }
+
+    .stat-label {
+      font-size: 10px; font-weight: 600;
+      letter-spacing: 2px; text-transform: uppercase;
+      color: var(--font-4);
+    }
+    .stat-value {
+      margin-top: auto;
+      padding-top: 10px;
+      font-size: 20px; font-weight: 600;
+      line-height: 1; letter-spacing: -.3px;
+    }
+    .stat-value.ok { color: var(--pri); }
+    .stat-value.off { color: var(--font-4); }
+    .stat-value.warn { color: var(--warn); }
+    .stat-foot {
+      margin-top: 6px;
+      font-size: 11px; color: var(--font-3);
+      letter-spacing: .3px;
+    }
+
+    @media (max-width: 1120px) {
+      .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+
+    /* ==================== 表单 ==================== */
+    .form-label {
+      display: block;
+      font-size: 11px; font-weight: 500;
+      color: var(--font-3);
+      letter-spacing: 1px;
+      margin-bottom: 6px;
+    }
+      .form-control, .form-select {
+        font-family: inherit;
+        font-size: 13px;
+        background: var(--bg-input);
+        border: 1px solid var(--line);
+        border-radius: var(--radius-sm);
+        padding: 8px 11px;
+        color: var(--font);
+        letter-spacing: .2px;
+        transition: .25s;
+        appearance: none;
+        -webkit-appearance: none;
+        -moz-appearance: none;
+        height: 34px;
+      }
+      .form-select {
+        padding-right: 32px;
+        background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%2364748b' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
+        background-repeat: no-repeat;
+        background-position: right 10px center;
+        background-size: 14px;
+        cursor: pointer;
+      }
+      .form-select:hover { border-color: var(--font-4); }
+      .form-select option { background: #ffffff; color: var(--font); padding: 8px; }
+    .form-control:focus, .form-select:focus {
+      outline: none;
+      border-color: var(--pri);
+      background: rgba(94, 92, 229, .08);
+      box-shadow: 0 0 8px var(--pri-weak);
+    }
+    .form-control::placeholder { color: var(--font-4); }
+    .hint {
+      font-size: 11px; color: var(--font-4);
+      letter-spacing: .3px; margin-top: 6px;
+    }
+    .form-check-input {
+      background-color: var(--bg-input);
+      border: .5px solid var(--line);
+      border-radius: 3px;
+    }
+    .form-check-input:checked {
+      background-color: var(--pri);
+      border-color: var(--pri);
+    }
+    .form-check-label { font-size: 12px; color: var(--font-2); letter-spacing: .3px; }
+
+    /* ==================== 按钮 ==================== */
+    .btn {
+      font-family: inherit;
+      font-size: 12px; font-weight: 500;
+      letter-spacing: 1.5px;
+      border-radius: var(--radius);
+      padding: 7px 16px;
+      border: 1px solid transparent;
+      cursor: pointer;
+      transition: .25s;
+      white-space: nowrap;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+    }
+    .btn-primary {
+      color: #fff;
+      background: var(--pri);
+      border-color: var(--pri);
+    }
+    .btn-primary:hover:not(:disabled) {
+      background: var(--pri-hover);
+      border-color: var(--pri-hover);
+      box-shadow: 0 0 14px var(--pri-weak);
+    }
+    .btn-primary:active:not(:disabled) {
+      background: var(--pri-active);
+      border-color: #2E3399;
+    }
+    .btn-outline-secondary {
+      color: var(--pri);
+      background: rgba(118, 116, 233, .1);
+      border-color: rgba(118, 116, 233, .2);
+    }
+    .btn-outline-secondary:hover:not(:disabled) {
+      border-color: rgba(118, 116, 233, .7);
+      background: rgba(118, 116, 233, .16);
+    }
+    .btn-outline-danger {
+      color: var(--bad);
+      background: rgba(227, 77, 89, .1);
+      border-color: rgba(227, 77, 89, .2);
+    }
+    .btn-outline-danger:hover:not(:disabled) {
+      border-color: rgba(227, 77, 89, .7);
+      background: rgba(227, 77, 89, .16);
+    }
+    .btn:disabled { opacity: .4; cursor: not-allowed; }
+    .spinner {
+      display: inline-block;
+      width: 11px; height: 11px;
+      border: 2px solid currentColor;
+      border-right-color: transparent;
+      border-radius: 50%;
+      animation: spin .6s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .btn-sm { padding: 5px 12px; font-size: 11px; letter-spacing: 1px; }
+
+    /* ==================== 回调行 ==================== */
+    .cb-row {
+      display: grid;
+      grid-template-columns: 18px minmax(0, 1fr) auto auto;
+      gap: 10px;
+      align-items: center;
+      padding: 9px 12px;
+      background: #ffffff;
+      border: 1px solid var(--line-soft);
+      border-radius: var(--radius);
+      transition: .25s;
+    }
+    .cb-row + .cb-row { margin-top: 8px; }
+    .cb-row:hover { border-color: var(--line); background: #fafafd; }
+    .cb-row.off { opacity: .45; }
+
+    .empty {
+      padding: 44px 20px;
+      text-align: center;
+      color: var(--font-4);
+      font-size: 12px;
+      letter-spacing: 1px;
+      line-height: 1.9;
+    }
+    .empty-icon {
+      font-size: 26px; opacity: .35;
+      margin-bottom: 10px; line-height: 1;
+    }
+
+    /* ==================== 表格 ==================== */
+    .toolbar {
+      display: flex; align-items: center; gap: 8px;
+      padding: 11px 16px;
+      border-bottom: 1px solid var(--line-soft);
+      flex: 0 0 auto;
+      flex-wrap: wrap;
+    }
+    .table-scroll { flex: 1 1 auto; min-height: 0; overflow: auto; }
+
+    table.grid {
+      width: 100%;
+      border-collapse: separate;
+      border-spacing: 0;
+      font-size: 12px;
+    }
+    table.grid thead th {
+      position: sticky; top: 0; z-index: 3;
+      padding: 0 10px;
+      height: 36px;
+      background: #f5f5f7;
+      border-bottom: 1px solid rgba(17, 17, 20, .1);
+      color: var(--font-2);
+      font-size: 11px; font-weight: 500;
+      letter-spacing: 1px;
+      text-align: left;
+      white-space: nowrap;
+    }
+    table.grid tbody td {
+      padding: 0 10px;
+      height: 46px;
+      background: #ffffff;
+      border-bottom: 1px solid rgba(17, 17, 20, .06);
+      vertical-align: middle;
+      letter-spacing: .3px;
+    }
+    table.grid tbody tr:last-child td { border-bottom: 0; }
+    table.grid tbody tr:hover td { background: #f7f6fe; }
+    table.grid tbody tr:hover td:first-child { box-shadow: inset 1px 0 var(--pri); }
+
+    .mono {
+      font-family: "SF Mono", "Cascadia Mono", ui-monospace, Consolas, monospace;
+      font-size: 11.5px;
+      letter-spacing: -.2px;
+      font-variant-numeric: tabular-nums;
+    }
+    .truncate {
+      max-width: 100%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      display: block;
+    }
+
+    .tag {
+      display: inline-block;
+      padding: 1px 8px;
+      border-radius: var(--radius-sm);
+      font-size: 10.5px; font-weight: 500;
+      letter-spacing: .8px;
+      background: rgba(17, 17, 20, .05);
+      color: var(--font-2);
+      white-space: nowrap;
+      border: .5px solid var(--line-soft);
+    }
+    .tag.t1  { color: var(--pri); background: var(--pri-weak-2); border-color: rgba(94,92,229,.25); }
+    .tag.t3  { color: var(--cyan); background: rgba(35,204,206,.09); border-color: rgba(35,204,206,.22); }
+    .tag.t34 { color: var(--bad); background: rgba(227,77,89,.09); border-color: rgba(227,77,89,.22); }
+    .tag.t43 { color: var(--warn); background: rgba(238,144,50,.09); border-color: rgba(238,144,50,.22); }
+    .tag.t49 { color: #B18CFF; background: rgba(177,140,255,.09); border-color: rgba(177,140,255,.22); }
+
+    /* ==================== 日志 ==================== */
+    .log-pre {
+      margin: 0;
+      padding: 14px 16px;
+      background: #0d0d12;
+      color: #c9d1d9;
+      font-family: "SF Mono", "Cascadia Mono", ui-monospace, Consolas, monospace;
+      font-size: 11.5px;
+      line-height: 1.85;
+      letter-spacing: .2px;
+      white-space: pre-wrap;
+      word-break: break-all;
+      min-height: 100%;
+    }
+
+    /* ==================== Toast ==================== */
+      .toasts {
+        position: fixed;
+        bottom: 28px;
+        left: 50%;
+        transform: translateX(-50%);
+        display: flex;
+        flex-direction: column-reverse;
+        align-items: center;
+        gap: 10px;
+        z-index: 99999;
+        pointer-events: none;
+      }
+    .wx-toast {
+      padding: 10px 16px;
+      border-radius: var(--radius);
+      font-size: 12px; font-weight: 500;
+      letter-spacing: 1px;
+      color: var(--font);
+      background: #ffffff;
+      border: 1px solid var(--line);
+      box-shadow: 0 6px 24px rgba(17, 17, 20, .14);
+      animation: t-in .22s ease-out;
+      max-width: 360px;
+    }
+    .wx-toast.success { border-color: rgba(53,200,0,.4); color: var(--ok); }
+    .wx-toast.danger  { border-color: rgba(227,77,89,.4); color: var(--bad); }
+    .wx-toast.warning { border-color: rgba(238,144,50,.4); color: var(--warn); }
+    @keyframes t-in {
+      from { opacity: 0; transform: translateY(8px); }
+      to { opacity: 1; transform: none; }
+    }
+
+    /* ==================== 状态条（一行式） ==================== */
+    .statusbar {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      padding: 0 4px;
+      background: var(--bg-card);
+      border: 1px solid var(--line-soft);
+      border-radius: var(--radius-lg);
+      box-shadow: 0 1px 3px rgba(17, 17, 20, .05);
+      min-height: 52px;
+    }
+    .sb-item {
+      display: flex; align-items: center; gap: 8px;
+      padding: 0 18px;
+      height: 52px;
+      flex: 1 1 auto;
+      min-width: 0;
+    }
+    .sb-sep {
+      width: 1px; height: 22px;
+      background: var(--line-soft);
+      flex: 0 0 auto;
+    }
+    .sb-label {
+      font-size: 12px;
+      color: var(--font-3);
+      letter-spacing: .2px;
+      white-space: nowrap;
+    }
+    .sb-value {
+      display: inline-flex; align-items: center; gap: 6px;
+      font-size: 14px; font-weight: 600;
+      letter-spacing: -.1px;
+      white-space: nowrap;
+    }
+    .sb-value.on { color: var(--pri); }
+    .sb-value.off { color: var(--font-4); }
+    .sb-value.warn { color: var(--warn); }
+    .sb-dot {
+      width: 7px; height: 7px;
+      border-radius: 50%;
+      background: currentColor;
+      flex: 0 0 auto;
+    }
+    .sb-value.on .sb-dot { box-shadow: 0 0 0 3px var(--pri-weak); }
+    .sb-value.warn .sb-dot { box-shadow: 0 0 0 3px rgba(217, 119, 6, .16); }
+    .sb-extra {
+      font-size: 12px;
+      color: var(--font-3);
+      letter-spacing: .2px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    @media (max-width: 1000px) {
+      .sb-sep { display: none; }
+      .sb-item { padding: 0 12px; }
+      .sb-extra { display: none; }
+    }
+
+    /* ==================== 自定义下拉 ==================== */
+    .dropdown {
+      position: relative;
+      display: block;
+      flex: 0 0 auto;
+    }
+    .dropdown-toggle {
+      background: var(--bg-input) !important;
+      background-image: none !important;
+      appearance: none !important;
+      -webkit-appearance: none !important;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      width: 100%;
+      height: 34px;
+      padding: 0 11px;
+      font-family: inherit;
+      font-size: 13px;
+      color: var(--font);
+      background: var(--bg-input);
+      border: 1px solid var(--line);
+      border-radius: var(--radius-sm);
+      cursor: pointer;
+      transition: border-color .15s, box-shadow .15s;
+      letter-spacing: .2px;
+      white-space: nowrap;
+    }
+    .dropdown-toggle:hover { border-color: var(--font-4); }
+    .dropdown.open .dropdown-toggle {
+      border-color: var(--pri);
+      box-shadow: 0 0 0 3px var(--pri-weak);
+    }
+    .dropdown-toggle::after {
+      display: none !important;
+      content: none !important;
+      border: 0 !important;
+    }
+    .dropdown-toggle .caret {
+      flex: 0 0 auto;
+      color: var(--font-3);
+      transition: transform .18s;
+    }
+    .dropdown.open .caret { transform: rotate(180deg); }
+    .dropdown-menu {
+      position: absolute;
+      top: calc(100% + 4px);
+      left: 0;
+      right: 0;
+      z-index: 900;
+      padding: 4px;
+      background: #fff;
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      box-shadow: 0 8px 24px rgba(17, 17, 20, .12);
+      animation: dd-in .14s ease-out;
+    }
+    .dropdown-menu { display: none; }
+    .dropdown.open .dropdown-menu { display: block; }
+    @keyframes dd-in {
+      from { opacity: 0; transform: translateY(-4px); }
+      to   { opacity: 1; transform: none; }
+    }
+    .dropdown-item {
+      display: block;
+      width: 100%;
+      padding: 7px 9px;
+      border: 0;
+      border-radius: var(--radius-sm);
+      background: transparent;
+      font-family: inherit;
+      font-size: 13px;
+      color: var(--font-2);
+      text-align: left;
+      cursor: pointer;
+      letter-spacing: .2px;
+      transition: background .12s, color .12s;
+    }
+    .dropdown-item:hover { background: var(--pri-weak-2); color: var(--pri); }
+    .dropdown-item.active {
+      background: var(--pri-weak);
+      color: var(--pri);
+      font-weight: 600;
+    }
+    /* ==================== 辅助 ==================== */
+    .mc {
+      margin: 0 22px 22px;
+      flex: 1 1 auto; min-height: 0;
+      display: flex; flex-direction: column;
+    }
+    .row-gap { display: flex; gap: 10px; flex-wrap: wrap; }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+            <div class="brand-mark">
+        <img width="30" height="30" src="data:image/png;base64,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" alt="" width="30" height="30">
       </div>
-      <div class="d-flex align-items-center gap-2">
-        <span id="httpBadge" class="badge rounded-pill text-bg-secondary">HTTP 已停止</span>
-        <span id="hookBadge" class="badge rounded-pill text-bg-secondary">HOOK 未注入</span>
+      <div>
+        <div class="brand-name">wxmsg</div>
+        <div class="brand-sub">微信消息网关 · Windows 4.2.0.53</div>
       </div>
     </div>
-  </nav>
+    <div class="topbar-divider"></div>
 
-  <main class="container-fluid py-3">
-    <div id="noticeArea"></div>
-    <div class="row g-3">
-      <div class="col-2">
-        <div class="card">
-          <div class="card-body p-2">
-            <div class="nav flex-column nav-pills gap-1" id="mainTabs">
-              <button class="nav-link active text-start" data-pane="pane-service">服务配置</button>
-              <button class="nav-link text-start" data-pane="pane-callbacks">消息回调</button>
-              <button class="nav-link text-start" data-pane="pane-hook">Hook 控制</button>
-              <button class="nav-link text-start" data-pane="pane-messages">实时消息</button>
-              <button class="nav-link text-start" data-pane="pane-log">运行日志</button>
+  </header>
+
+  <div class="shell">
+    <aside class="side">
+      <div class="side-label">概览</div>
+      <button class="nav-btn active" data-pane="pane-overview">
+        <span class="ico">◉</span>运行状态
+      </button>
+      <button class="nav-btn" data-pane="pane-messages">
+        <span class="ico">✉</span>实时消息
+        <span class="cnt" id="navMsgCount">0</span>
+      </button>
+
+      <div class="side-label">控制</div>
+      <button class="nav-btn" data-pane="pane-hook">
+        <span class="ico">⚡</span>Hook 控制
+      </button>
+      <button class="nav-btn" data-pane="pane-callbacks">
+        <span class="ico">⇄</span>消息回调
+      </button>
+
+      <div class="side-label">配置</div>
+      <button class="nav-btn" data-pane="pane-service">
+        <span class="ico">⚙</span>服务配置
+      </button>
+      <button class="nav-btn" data-pane="pane-log">
+        <span class="ico">≡</span>运行日志
+      </button>
+    </aside>
+
+    <div class="main">
+
+      <section id="pane-overview" class="pane">
+        <div class="pane-head">
+          <div>
+            <h1>运行状态</h1>
+            <p>服务、注入、监听与发送队列的实时概览</p>
+          </div>
+          <div class="pane-actions">
+            <button id="ovInjectBtn" class="btn btn-primary">注入并监听</button>
+            <button id="ovUnloadBtn" class="btn btn-outline-secondary">卸载</button>
+          </div>
+        </div>
+        <div class="pane-scroll">
+          <div class="statusbar" id="statusBar">
+            <div class="sb-item">
+              <span class="sb-label">服务</span>
+              <span id="sbHttp" class="sb-value off"><i class="sb-dot"></i>已停止</span>
+              <span id="sbAddr" class="sb-extra">—</span>
+            </div>
+            <div class="sb-sep"></div>
+            <div class="sb-item">
+              <span class="sb-label">注入</span>
+              <span id="sbHook" class="sb-value off"><i class="sb-dot"></i>未注入</span>
+            </div>
+            <div class="sb-sep"></div>
+            <div class="sb-item">
+              <span class="sb-label">监听</span>
+              <span id="sbListen" class="sb-value off"><i class="sb-dot"></i>未监听</span>
+              <span id="sbListenExtra" class="sb-extra">—</span>
+            </div>
+            <div class="sb-sep"></div>
+            <div class="sb-item">
+              <span class="sb-label">队列</span>
+              <span id="sbQueue" class="sb-value off">0</span>
+            </div>
+            <div class="sb-sep"></div>
+            <div class="sb-item">
+              <span class="sb-label">回调</span>
+              <span id="sbCallbacks" class="sb-value off">0</span>
+            </div>
+          </div>
+
+          <div class="card mc" style="margin:12px 0 0">
+            <div class="card-head">
+              <span class="wx-card-title">最近消息</span>
+              <span class="wx-card-sub" id="ovMsgCount">共 0 条</span>
+              <div class="right">
+                <button class="btn btn-outline-secondary btn-sm" data-jump="pane-messages">查看全部</button>
+              </div>
+            </div>
+            <div class="table-scroll">
+              <table class="grid" id="ovRecentTable">
+                <thead>
+                  <tr>
+                    <th style="width:96px">时间</th>
+                    <th style="width:76px">类型</th>
+                    <th style="width:210px">来自</th>
+                    <th>内容</th>
+                  </tr>
+                </thead>
+                <tbody id="ovRecentBody"></tbody>
+              </table>
+              <div id="ovRecent" class="empty compact">
+                <span class="ico-inline">✉</span>
+                暂时还没有收到消息
+              </div>
             </div>
           </div>
         </div>
-      </div>
+      </section>
 
-      <div class="col-10">
-        <div id="pane-service" class="pane">
+      <section id="pane-messages" class="pane" hidden>
+        <div class="pane-head">
+          <div>
+            <h1>实时消息</h1>
+            <p>注入并监听后，按到达顺序倒序展示</p>
+          </div>
+          <div class="pane-actions">
+            <span id="msgTotal" class="chip off"><span class="dot"></span>0 条</span>
+          </div>
+        </div>
+        <div class="card mc">
+          <div class="toolbar">
+            <input id="msgSearch" class="form-control" style="max-width:280px" placeholder="搜索 wxid / 内容 / msgId">
+            <div class="dropdown" id="msgTypeDropdown" style="width:132px">
+              <button type="button" class="dropdown-toggle" id="msgTypeToggle">
+                <span id="msgTypeLabel">全部类型</span>
+                <svg class="caret" viewBox="0 0 24 24" width="12" height="12" aria-hidden="true">
+                  <polyline points="6 9 12 15 18 9" fill="none" stroke="currentColor"
+                            stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+              </button>
+              <div class="dropdown-menu" id="msgTypeMenu">
+                <button class="dropdown-item active" data-value="">全部类型</button>
+                <button class="dropdown-item" data-value="1">文本</button>
+                <button class="dropdown-item" data-value="3">图片</button>
+                <button class="dropdown-item" data-value="34">语音</button>
+                <button class="dropdown-item" data-value="43">视频</button>
+                <button class="dropdown-item" data-value="49">链接/文件</button>
+              </div>
+            </div>
+            <div style="margin-left:auto">
+              <button id="msgCopyBtn" class="btn btn-outline-secondary btn-sm">复制 JSON</button>
+            </div>
+          </div>
+          <div class="table-scroll">
+            <table class="grid">
+              <thead>
+                <tr>
+                  <th style="width:64px">#</th>
+                  <th style="width:104px">时间</th>
+                  <th style="width:88px">类型</th>
+                  <th style="width:220px">来自</th>
+                  <th style="width:140px">msgId</th>
+                  <th>内容</th>
+                </tr>
+              </thead>
+              <tbody id="msgBody"></tbody>
+            </table>
+            <div id="msgEmpty" class="empty">
+              <div class="empty-icon">✉</div>
+              暂时还没有收到消息<br>
+              <span style="font-size:12.5px">先注入 Hook 并开始监听</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="pane-hook" class="pane" hidden>
+        <div class="pane-head">
+          <div>
+            <h1>Hook 控制</h1>
+            <p>注入到 Weixin.exe，拦截消息与接管发送</p>
+          </div>
+          <div class="pane-actions">
+            <button id="hookRefreshBtn" class="btn btn-outline-secondary">刷新</button>
+          </div>
+        </div>
+        <div class="pane-scroll">
           <div class="card">
-            <div class="card-header fw-semibold">服务配置</div>
+            <div class="card-head"><span class="wx-card-title">当前状态</span></div>
+            <div class="card-body" style="padding:0">
+              <div class="statusbar" style="border:0;box-shadow:none;border-radius:0">
+                <div class="sb-item">
+                  <span class="sb-label">注入</span>
+                  <span id="hookInjected" class="sb-value off"><i class="sb-dot"></i>未注入</span>
+                </div>
+                <div class="sb-sep"></div>
+                <div class="sb-item">
+                  <span class="sb-label">监听</span>
+                  <span id="hookListening" class="sb-value off"><i class="sb-dot"></i>未监听</span>
+                </div>
+                <div class="sb-sep"></div>
+                <div class="sb-item">
+                  <span class="sb-label">队列</span>
+                  <span id="hookQueue" class="sb-value off">0</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head"><span class="wx-card-title">操作</span></div>
             <div class="card-body">
-              <div class="row g-2 mb-2">
-                <div class="col-7">
+              <div class="row-gap">
+                <button id="injectBtn" class="btn btn-primary">注入并监听</button>
+                <button id="listenBtn" class="btn btn-outline-secondary">开始监听</button>
+                <button id="unloadBtn" class="btn btn-outline-danger">卸载 Hook</button>
+              </div>
+              <div class="hint" style="margin-top:16px">
+                注入需要微信以相同权限运行。卸载会恢复原始字节，建议在停止服务前执行。
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="pane-callbacks" class="pane" hidden>
+        <div class="pane-head">
+          <div>
+            <h1>消息回调</h1>
+            <p>每条消息会以 JSON POST 到所有启用的地址</p>
+          </div>
+          <div class="pane-actions">
+            <button id="addCallbackBtn" class="btn btn-primary">＋ 添加地址</button>
+          </div>
+        </div>
+        <div class="pane-scroll">
+          <div class="card">
+            <div class="card-head">
+              <span class="wx-card-title">回调地址</span>
+              <span class="wx-card-sub">每地址独立队列（容量 4096），失败重试 2 次</span>
+            </div>
+            <div class="card-body">
+              <div id="callbackList"></div>
+              <div id="callbackEmpty" class="empty" style="padding:48px 20px">
+                <div class="empty-icon">⇄</div>
+                还没有配置回调地址
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="pane-service" class="pane" hidden>
+        <div class="pane-head">
+          <div>
+            <h1>服务配置</h1>
+            <p>Token 与回调地址保存后立即生效；端口/监听地址改动需重启服务</p>
+          </div>
+          <div class="pane-actions">
+            <button id="saveBtn" class="btn btn-primary">保存配置</button>
+          </div>
+        </div>
+        <div class="pane-scroll">
+          <div class="card">
+            <div class="card-head"><span class="wx-card-title">监听参数</span></div>
+            <div class="card-body">
+              <div class="row g-4">
+                <div class="col-md-7">
                   <label class="form-label" for="host">监听地址</label>
                   <input id="host" class="form-control" value="127.0.0.1">
+                  <div class="hint">改动后需重启服务生效</div>
                 </div>
-                <div class="col-5">
+                <div class="col-md-5">
                   <label class="form-label" for="port">HTTP 端口</label>
                   <input id="port" class="form-control" type="number" min="0" max="65535" value="9999">
+                  <div class="hint">改动后需重启服务生效</div>
+                </div>
+                <div class="col-12">
+                  <label class="form-label" for="token">Token（可选）</label>
+                  <input id="token" class="form-control" type="password" placeholder="留空表示不鉴权">
+                  <div class="hint">设置后请求需带 Authorization: Bearer &lt;token&gt;；保存后立即生效</div>
+                </div>
+                <div class="col-12">
+                  <div class="form-check" style="font-size:13.5px">
+                    <input id="autoInject" class="form-check-input" type="checkbox">
+                    <label class="form-check-label" for="autoInject">启动时自动注入并开始监听</label>
+                  </div>
                 </div>
               </div>
-              <div class="mb-2">
-                <label class="form-label" for="token">Token（可选）</label>
-                <input id="token" class="form-control" type="password" placeholder="留空表示不鉴权">
-              </div>
-              <div class="form-check mb-3">
-                <input id="autoInject" class="form-check-input" type="checkbox">
-                <label class="form-check-label small text-secondary" for="autoInject">启动时自动注入并开始监听</label>
-              </div>
-              <div class="d-flex gap-2">
-                <button id="startBtn" class="btn btn-primary flex-fill">启动服务</button>
-                <button id="stopBtn" class="btn btn-outline-secondary flex-fill">停止服务</button>
-                <button id="saveBtn" class="btn btn-outline-primary flex-fill">保存配置</button>
-              </div>
             </div>
           </div>
-        </div>
 
-        <div id="pane-callbacks" class="pane d-none">
           <div class="card">
-            <div class="card-header">
-              <div class="fw-semibold">消息回调地址</div>
-              <div class="text-secondary small">启用的地址都会收到通知，互不影响</div>
-            </div>
+            <div class="card-head"><span class="wx-card-title">服务控制</span></div>
             <div class="card-body">
-              <div id="callbackList" class="vstack gap-2"></div>
-              <button id="addCallbackBtn" class="btn btn-outline-secondary w-100 mt-3">＋ 添加回调地址</button>
-            </div>
-          </div>
-        </div>
-
-        <div id="pane-hook" class="pane d-none">
-          <div class="card">
-            <div class="card-header fw-semibold">Hook 控制</div>
-            <div class="card-body">
-              <div class="d-flex gap-2 mb-3">
-                <button id="injectBtn" class="btn btn-primary flex-fill">注入</button>
-                <button id="unloadBtn" class="btn btn-outline-secondary flex-fill">卸载</button>
-                <button id="listenBtn" class="btn btn-outline-secondary flex-fill">监听</button>
+              <div class="row-gap">
+                <button id="startBtn" class="btn btn-primary">启动服务</button>
+                <button id="stopBtn" class="btn btn-outline-secondary">停止服务</button>
               </div>
-              <div id="statusText" class="text-secondary small">状态：未注入 · 未监听</div>
+              <div class="hint" style="margin-top:16px">
+                停止服务会先卸载 Hook，等待已发消息 ACK（最多 2 秒）。
+              </div>
             </div>
           </div>
         </div>
+      </section>
 
-        <div id="pane-messages" class="pane d-none">
-          <div class="card">
-            <div class="card-header d-flex justify-content-between align-items-center">
-              <span class="fw-semibold">实时消息</span>
-              <span id="messageCount" class="badge rounded-pill text-bg-secondary">0 条</span>
-            </div>
-            <div class="table-responsive">
-              <table id="messageTable" class="table table-striped table-hover align-middle mb-0">
-                <thead>
-                  <tr><th>序号</th><th>时间</th><th>类型</th><th>来自</th><th>内容</th></tr>
-                </thead>
-                <tbody id="messageBody"></tbody>
-              </table>
-              <div id="emptyState" class="text-center text-secondary py-5">暂时还没有收到消息</div>
-            </div>
+      <section id="pane-log" class="pane" hidden>
+        <div class="pane-head">
+          <div>
+            <h1>运行日志</h1>
+            <p>配置加载、服务启停与操作记录</p>
+          </div>
+          <div class="pane-actions">
+            <button id="logClearBtn" class="btn btn-outline-secondary">清空视图</button>
+            <button id="logCopyBtn" class="btn btn-outline-secondary">复制</button>
           </div>
         </div>
+        <div class="card mc">
+          <pre id="logBox" class="log-pre"></pre>
+        </div>
+      </section>
 
-        <div id="pane-log" class="pane d-none">
-          <div class="card">
-            <div class="card-header d-flex justify-content-between align-items-center">
-              <span class="fw-semibold">运行日志</span>
-              <span class="text-secondary small">配置与操作记录</span>
-            </div>
-            <pre id="logBox" class="m-0 p-3 bg-body-tertiary border-top" style="min-height:320px;max-height:520px;overflow:auto;"></pre>
-          </div>
-        </div>
-      </div>
     </div>
-  </main>
+  </div>
+
+  <div id="toasts" class="toasts"></div>
 
   <script>
     const INITIAL_STATE = __INITIAL_STATE__;
     const $ = (id) => document.getElementById(id);
+
+    const TYPE_LABEL = { 1: '文本', 3: '图片', 34: '语音', 42: '名片', 43: '视频', 47: '表情', 49: '链接' };
+
+    const view = {
+      messages: [],
+      search: '',
+      typeFilter: '',
+      configLoaded: false,
+      listening: false,
+      logClearedAt: 0,
+    };
 
     function post(cmd, extra) {
       const payload = Object.assign({ cmd: cmd }, extra || {});
@@ -157,38 +1120,137 @@
       }
     }
 
-    function setBadge(el, text, style) {
-      el.textContent = text;
-      el.className = 'badge rounded-pill ' + style;
+    function escapeHtml(text) {
+      return String(text == null ? '' : text)
+        .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
     }
 
     function activatePane(id) {
-      document.querySelectorAll('.pane').forEach((pane) => pane.classList.add('d-none'));
-      $(id).classList.remove('d-none');
-      document.querySelectorAll('#mainTabs .nav-link').forEach((link) => {
-        link.classList.toggle('active', link.dataset.pane === id);
+      document.querySelectorAll('.pane').forEach((pane) => { pane.hidden = pane.id !== id; });
+      document.querySelectorAll('.nav-btn').forEach((btn) => {
+        btn.classList.toggle('active', btn.dataset.pane === id);
       });
     }
+    document.querySelectorAll('.nav-btn').forEach((btn) => {
+      btn.addEventListener('click', () => activatePane(btn.dataset.pane));
+    });
+    document.querySelectorAll('[data-jump]').forEach((btn) => {
+      btn.addEventListener('click', () => activatePane(btn.dataset.jump));
+    });
 
-    function addCallbackRow(url, enabled) {
-      const row = document.createElement('div');
-      row.className = 'd-flex gap-2 align-items-center border rounded p-2 bg-body-tertiary';
-      const checkbox = document.createElement('input');
-      checkbox.type = 'checkbox';
-      checkbox.className = 'form-check-input m-0';
-      checkbox.checked = enabled !== false;
-      const input = document.createElement('input');
-      input.type = 'text';
-      input.className = 'form-control flex-grow-1';
-      input.placeholder = 'http://127.0.0.1:8080/msg';
-      input.value = url || '';
-      const remove = document.createElement('button');
-      remove.className = 'btn btn-sm btn-outline-danger text-nowrap flex-shrink-0';
-      remove.textContent = '删除';
-      remove.onclick = () => row.remove();
-      row.append(checkbox, input, remove);
-      $('callbackList').appendChild(row);
+    function toast(text, level) {
+      const node = document.createElement('div');
+      node.className = 'wx-toast ' + (level || '');
+      node.textContent = text;
+      $('toasts').appendChild(node);
+      setTimeout(() => {
+        node.style.transition = 'opacity .22s, transform .22s';
+        node.style.opacity = '0';
+        node.style.transform = 'translateY(6px)';
+        setTimeout(() => node.remove(), 240);
+      }, 4000);
     }
+
+      function addCallbackRow(url, enabled) {
+        const row = document.createElement('div');
+        row.className = 'cb-row' + (enabled === false ? ' off' : '');
+
+        const check = document.createElement('input');
+        check.type = 'checkbox';
+        check.className = 'form-check-input m-0';
+        check.checked = enabled !== false;
+        check.addEventListener('change', () => {
+          row.classList.toggle('off', !check.checked);
+          persistCallbacks();
+        });
+
+        const input = document.createElement('input');
+        input.type = 'text';
+        input.className = 'form-control';
+        input.style.padding = '7px 12px';
+        input.placeholder = 'http://127.0.0.1:8080/msg';
+        input.value = url || '';
+        input.addEventListener('change', persistCallbacks);
+
+        const test = document.createElement('button');
+        test.className = 'btn btn-outline-secondary btn-sm';
+        test.style.whiteSpace = 'nowrap';
+        test.textContent = '测试';
+        test.addEventListener('click', () => testCallback(input.value.trim(), test));
+
+        const remove = document.createElement('button');
+        remove.className = 'btn btn-outline-danger btn-sm';
+        remove.style.whiteSpace = 'nowrap';
+        remove.textContent = '删除';
+        remove.addEventListener('click', () => {
+          row.remove();
+          syncCallbackEmpty();
+          persistCallbacks();   // 删除后立即写回 config.toml
+        });
+
+        row.append(check, input, test, remove);
+        $('callbackList').appendChild(row);
+        syncCallbackEmpty();
+      }
+
+    // 回调列表变更后立即写回配置文件，避免"删了但配置没变"
+    function persistCallbacks() {
+      // 静默保存：回调列表变更时写回配置，不弹「配置已保存」
+      post('save_config', { config: collectConfig(), silent: true });
+    }
+
+    function syncCallbackEmpty() {
+      $('callbackEmpty').style.display = $('callbackList').children.length ? 'none' : 'block';
+    }
+
+    // 回调测试交给 Rust 侧执行（浏览器 fetch 会被 CORS 挡住，localhost 也一样）
+    const pendingTests = new Map();
+
+    async function testCallback(url, btn) {
+      if (!url) { toast('请先填写回调地址', 'danger'); return; }
+      if (!/^http:\/\//i.test(url)) { toast('只支持 http:// 地址', 'danger'); return; }
+
+      const original = btn.innerHTML;
+      btn.disabled = true;
+      btn.innerHTML = '<span class="spinner"></span>发送中';
+
+      const id = 'test-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7);
+      pendingTests.set(id, { btn, original });
+
+      post('test_callback', { id, url });
+
+      // 主动轮询结果（每 300ms 拉一次，最多约 8 秒）
+      let tries = 0;
+      const poller = setInterval(() => {
+        tries++;
+        if (!pendingTests.has(id)) { clearInterval(poller); return; }
+        post('sync');
+        if (tries >= 27) {
+          clearInterval(poller);
+          if (pendingTests.has(id)) {
+            pendingTests.delete(id);
+            btn.disabled = false;
+            btn.innerHTML = original;
+            toast('测试超时（8 秒无响应）', 'danger');
+          }
+        }
+      }, 300);
+    }
+
+    // Rust 侧回传测试结果
+    window.onTestResult = function (result) {
+      const item = pendingTests.get(result.id);
+      if (!item) return;
+      pendingTests.delete(result.id);
+      item.btn.disabled = false;
+      item.btn.innerHTML = item.original;
+      if (result.ok) {
+        toast('回调连通，返回 ' + result.status, 'success');
+      } else {
+        toast('回调失败：' + (result.error || '未知错误'), 'danger');
+      }
+    };
 
     function renderConfig(config) {
       $('host').value = config.host || '127.0.0.1';
@@ -197,92 +1259,314 @@
       $('autoInject').checked = !!config.auto_inject;
       $('callbackList').innerHTML = '';
       (config.callbacks || []).forEach((item) => addCallbackRow(item.url, item.enabled));
+      syncCallbackEmpty();
     }
 
     function collectConfig() {
-      const callbacks = Array.from($('callbackList').children).map((row) => {
-        const checkbox = row.querySelector('input[type=checkbox]');
-        const input = row.querySelector('input[type=text]');
-        return { url: input.value.trim(), enabled: checkbox.checked };
-      });
+      const callbacks = Array.from($('callbackList').children).map((row) => ({
+        url: row.querySelector('input[type=text]').value.trim(),
+        enabled: row.querySelector('input[type=checkbox]').checked,
+      })).filter((item) => item.url);
       return {
         host: $('host').value.trim(),
         port: parseInt($('port').value || '0', 10),
         token: $('token').value.trim(),
         auto_inject: $('autoInject').checked,
-        callbacks: callbacks
+        callbacks: callbacks,
       };
     }
 
-    function renderMessages(messages) {
-      const body = $('messageBody');
-      body.innerHTML = '';
-      const list = (messages || []).slice().reverse();
-      $('messageCount').textContent = list.length + ' 条';
-      $('emptyState').style.display = list.length ? 'none' : 'block';
-      $('messageTable').style.display = list.length ? '' : 'none';
-      list.forEach((message) => {
-        const tr = document.createElement('tr');
-        [message.seq, message.timestamp, message.msg_type, message.from, message.content]
-          .forEach((value) => {
-            const td = document.createElement('td');
-            td.textContent = value === undefined || value === null ? '' : String(value);
-            if (String(value).length > 100) td.title = String(value);
-            tr.appendChild(td);
-          });
-        body.appendChild(tr);
+    function formatTime(seconds) {
+      if (!seconds) return '—';
+      const date = new Date(seconds * 1000);
+      if (Number.isNaN(date.getTime())) return String(seconds);
+      const pad = (n) => String(n).padStart(2, '0');
+      return pad(date.getHours()) + ':' + pad(date.getMinutes()) + ':' + pad(date.getSeconds());
+    }
+
+    function typeTag(type) {
+      return '<span class="tag t' + type + '">' + (TYPE_LABEL[type] || ('类型 ' + type)) + '</span>';
+    }
+
+    function filteredMessages() {
+      const keyword = view.search.toLowerCase();
+      const type = view.typeFilter;
+      return view.messages.filter((item) => {
+        if (type && String(item.msg_type) !== type) return false;
+        if (!keyword) return true;
+        return [item.from, item.content, String(item.msg_type), String(item.msg_id)]
+          .some((f) => String(f == null ? '' : f).toLowerCase().includes(keyword));
       });
     }
 
-    function updateStatus(status, serverRunning) {
-      setBadge($('httpBadge'), serverRunning ? 'HTTP 运行中' : 'HTTP 已停止',
-        serverRunning ? 'text-bg-primary' : 'text-bg-secondary');
-      setBadge($('hookBadge'), status.injected ? 'HOOK 已注入' : 'HOOK 未注入',
-        status.injected ? 'text-bg-success' : 'text-bg-secondary');
-      $('statusText').textContent = '状态：' + (status.injected ? '已注入' : '未注入') +
-        ' · ' + (status.listening ? '监听中' : '未监听') +
-        ' · 回调 ' + (status.callbacks || 0) + ' 个 · 队列 ' + (status.queued || 0) + ' 条';
+    function renderMessages() {
+      const list = filteredMessages().slice().reverse();
+      const body = $('msgBody');
+      body.innerHTML = '';
+
+      $('msgTotal').className = 'chip ' + (view.messages.length ? 'on' : 'off');
+      $('msgTotal').innerHTML = '<span class="dot"></span>' + view.messages.length + ' 条';
+      $('navMsgCount').textContent = view.messages.length > 999 ? '999+' : String(view.messages.length);
+
+      $('msgEmpty').style.display = list.length ? 'none' : 'block';
+      if (!list.length) {
+        $('msgEmpty').innerHTML = view.messages.length
+          ? '<div class="empty-icon">🔍</div>没有匹配的消息'
+          : '<div class="empty-icon">✉</div>暂时还没有收到消息<br><span style="font-size:12.5px">先注入 Hook 并开始监听</span>';
+        return;
+      }
+
+      const frag = document.createDocumentFragment();
+      list.forEach((m) => {
+        const tr = document.createElement('tr');
+
+        const seq = document.createElement('td');
+        seq.className = 'mono';
+        seq.style.color = 'var(--faint)';
+        seq.textContent = m.seq;
+
+        const time = document.createElement('td');
+        time.className = 'mono';
+        time.textContent = formatTime(m.timestamp);
+
+        const type = document.createElement('td');
+        type.innerHTML = typeTag(m.msg_type);
+
+        const from = document.createElement('td');
+        from.className = 'mono';
+        from.innerHTML = '<span class="truncate">' + escapeHtml(m.from || '—') + '</span>';
+        from.title = m.from || '';
+
+        const id = document.createElement('td');
+        id.className = 'mono';
+        id.style.color = 'var(--muted)';
+        id.textContent = m.msg_id;
+
+        const content = document.createElement('td');
+        content.innerHTML = '<span class="truncate">' + escapeHtml(m.content || '') + '</span>';
+        content.title = m.content || '';
+
+        tr.append(seq, time, type, from, id, content);
+        frag.appendChild(tr);
+      });
+      body.appendChild(frag);
+    }
+
+    function renderRecent() {
+      const body = $('ovRecentBody');
+      const table = $('ovRecentTable');
+      const empty = $('ovRecent');
+      if (!body) return;
+
+      const list = view.messages.slice(-8).reverse();
+      body.innerHTML = '';
+      const hasData = list.length > 0;
+      if (table) table.style.display = hasData ? '' : 'none';
+      if (empty) empty.style.display = hasData ? 'none' : 'flex';
+
+      if ($('ovMsgCount')) {
+        $('ovMsgCount').textContent = '共 ' + view.messages.length + ' 条';
+      }
+      if (!hasData) return;
+
+      const frag = document.createDocumentFragment();
+      list.forEach((m) => {
+        const tr = document.createElement('tr');
+        const time = document.createElement('td');
+        time.className = 'mono';
+        time.textContent = formatTime(m.timestamp);
+        const type = document.createElement('td');
+        type.innerHTML = typeTag(m.msg_type);
+        const from = document.createElement('td');
+        from.className = 'mono';
+        from.innerHTML = '<span class="truncate">' + escapeHtml(m.from || '—') + '</span>';
+        from.title = m.from || '';
+        const content = document.createElement('td');
+        content.innerHTML = '<span class="truncate">' + escapeHtml(m.content || '') + '</span>';
+        content.title = m.content || '';
+        tr.append(time, type, from, content);
+        frag.appendChild(tr);
+      });
+      body.appendChild(frag);
+    }
+
+    function setChip(el, text, style) {
+      if (!el) return;
+      el.className = 'chip ' + style;
+      el.innerHTML = '<span class="dot"></span>' + escapeHtml(text);
+    }
+
+    function setSb(id, text, state, withDot) {
+      const el = $(id);
+      if (!el) return;
+      const cls = state === 'ok' ? 'on' : state === 'warn' ? 'warn' : 'off';
+      el.className = 'sb-value ' + cls;
+      el.innerHTML = (withDot ? '<i class="sb-dot"></i>' : '') + escapeHtml(text);
+    }
+
+    function renderStatus(status, serverRunning, callbackList, addr) {
+      view.listening = !!status.listening;
+
+
+
+      const q = status.queued || 0;
+      const cbCount = callbackList ? callbackList.length : (status.callbacks || 0);
+
+      // 概览状态条
+      setSb('sbHttp', serverRunning ? '运行中' : '已停止', serverRunning ? 'ok' : 'off', true);
+      if ($('sbAddr')) $('sbAddr').textContent = serverRunning && addr && addr !== '—' ? 'http://' + addr : '—';
+      setSb('sbHook', status.injected ? '已注入' : '未注入', status.injected ? 'ok' : 'off', true);
+      setSb('sbListen', status.listening ? '监听中' : '未监听', status.listening ? 'ok' : 'off', true);
+      if ($('sbListenExtra')) $('sbListenExtra').textContent = status.listening ? '已接收 ' + view.messages.length + ' 条' : '—';
+      setSb('sbQueue', String(q), q > 0 ? 'warn' : 'off', false);
+      setSb('sbCallbacks', String(cbCount), cbCount > 0 ? 'ok' : 'off', false);
+
+      // Hook 面板
+      setSb('hookInjected', status.injected ? '已注入' : '未注入', status.injected ? 'ok' : 'off', true);
+      setSb('hookListening', status.listening ? '监听中' : '未监听', status.listening ? 'ok' : 'off', true);
+      setSb('hookQueue', String(q), q > 0 ? 'warn' : 'off', false);
+
       $('startBtn').disabled = serverRunning;
       $('stopBtn').disabled = !serverRunning;
       $('injectBtn').disabled = !serverRunning || status.injected;
+      $('ovInjectBtn').disabled = !serverRunning || status.injected;
       $('unloadBtn').disabled = !status.injected;
+      $('ovUnloadBtn').disabled = !status.injected;
       $('listenBtn').disabled = !status.injected;
-      $('listenBtn').textContent = status.listening ? '取消监听' : '监听';
-      window.__listening = !!status.listening;
+      $('listenBtn').textContent = status.listening ? '取消监听' : '开始监听';
+
+
     }
 
     function applyState(message) {
       if (!message) return;
-      if (!window.__configLoaded && message.config) {
+      if (!view.configLoaded && message.config) {
         renderConfig(message.config);
-        window.__configLoaded = true;
+        view.configLoaded = true;
       }
-      updateStatus(message.status || {}, !!message.server_running);
-      renderMessages(message.messages || []);
-      $('logBox').textContent = message.log || '';
-      if (message.notice) {
-        const node = document.createElement('div');
-        node.className = 'alert alert-' + (message.notice.level || 'info') + ' py-2';
-        node.textContent = message.notice.text;
-        $('noticeArea').appendChild(node);
-        setTimeout(() => node.remove(), 3500);
+      const status = message.status || {};
+      view.messages = message.messages || [];
+      renderStatus(status, !!message.server_running, message.callback_list, message.addr);
+      renderMessages();
+      renderRecent();
+      if (!view.logClearedAt) {
+        $('logBox').textContent = message.log || '';
+        $('logBox').scrollTop = $('logBox').scrollHeight;
+      }
+      if (message.notice && message.notice.text) {
+        toast(message.notice.text, message.notice.level || 'info');
+      }
+      if (message.test_results && message.test_results.length) {
+        message.test_results.forEach((result) => {
+          if (window.onTestResult) window.onTestResult(result);
+        });
       }
     }
 
     window.onNative = applyState;
-    document.querySelectorAll('#mainTabs .nav-link').forEach((link) => {
-      link.onclick = () => activatePane(link.dataset.pane);
-    });
 
     $('startBtn').onclick = () => post('start_server');
     $('stopBtn').onclick = () => post('stop_server');
     $('saveBtn').onclick = () => post('save_config', { config: collectConfig() });
     $('injectBtn').onclick = () => post('inject');
+    $('ovInjectBtn').onclick = () => post('inject');
     $('unloadBtn').onclick = () => post('unload');
-    $('listenBtn').onclick = () => post(window.__listening ? 'unlisten' : 'listen');
-    $('addCallbackBtn').onclick = () => addCallbackRow('', true);
+    $('ovUnloadBtn').onclick = () => post('unload');
+    $('listenBtn').onclick = () => post(view.listening ? 'unlisten' : 'listen');
+    $('hookRefreshBtn').onclick = () => post('sync');
+    $('addCallbackBtn').onclick = () => {
+      addCallbackRow('', true);
+      const rows = $('callbackList').children;
+      const last = rows[rows.length - 1];
+      if (last) last.querySelector('input[type=text]').focus();
+    };
+
+    $('msgSearch').addEventListener('input', (e) => { view.search = e.target.value.trim(); renderMessages(); });
+    // 自定义下拉
+    (function initTypeDropdown() {
+      const root = $('msgTypeDropdown');
+      const toggle = $('msgTypeToggle');
+      const menu = $('msgTypeMenu');
+      const label = $('msgTypeLabel');
+      if (!root || !toggle || !menu) return;
+
+      const close = () => root.classList.remove('open');
+
+      toggle.addEventListener('click', (event) => {
+        event.stopPropagation();
+        root.classList.toggle('open');
+      });
+
+      menu.querySelectorAll('.dropdown-item').forEach((item) => {
+        item.addEventListener('click', (event) => {
+          event.stopPropagation();
+          menu.querySelectorAll('.dropdown-item').forEach((other) => other.classList.remove('active'));
+          item.classList.add('active');
+          label.textContent = item.textContent;
+          view.typeFilter = item.dataset.value || '';
+          close();
+          renderMessages();
+        });
+      });
+
+      document.addEventListener('click', close);
+      document.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape') close();
+      });
+    })();
+    // 复制到剪贴板：优先 clipboard API，失败降级到 textarea + execCommand
+    async function copyText(text) {
+      try {
+        if (navigator.clipboard) {
+          await navigator.clipboard.writeText(text);
+          return true;
+        }
+      } catch (error) { /* 掉到降级 */ }
+      try {
+        const area = document.createElement('textarea');
+        area.value = text;
+        area.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0;';
+        document.body.appendChild(area);
+        area.focus();
+        area.select();
+        const ok = document.execCommand('copy');
+        document.body.removeChild(area);
+        return ok;
+      } catch (error) { return false; }
+    }
+
+    $('msgCopyBtn').onclick = () => {
+      const list = filteredMessages();
+      if (!list.length) { toast('没有可复制的消息', 'warning'); return; }
+      const text = JSON.stringify(list, null, 2);
+      // 交给 Rust 侧写剪贴板，绕过 WebView clipboard 限制
+      post('copy_text', { text: text });
+    };
+
+    $('logClearBtn').onclick = () => {
+      view.logClearedAt = 1;
+      $('logBox').textContent = '（视图已清空，重新加载后恢复）';
+      toast('日志视图已清空', 'success');
+    };
+    $('logCopyBtn').onclick = async () => {
+      try {
+        await navigator.clipboard.writeText($('logBox').textContent);
+        toast('日志已复制', 'success');
+      } catch (error) { toast('复制失败：' + error.message, 'danger'); }
+    };
+
+    document.addEventListener('keydown', (event) => {
+      if (!event.ctrlKey || event.altKey) return;
+      const map = {
+        '1': 'pane-overview', '2': 'pane-messages', '3': 'pane-hook',
+        '4': 'pane-callbacks', '5': 'pane-service', '6': 'pane-log',
+      };
+      const target = map[event.key];
+      if (target) { event.preventDefault(); activatePane(target); }
+    });
 
     if (INITIAL_STATE) applyState(INITIAL_STATE);
+    syncCallbackEmpty();
     setInterval(() => post('sync'), 800);
   </script>
 </body>

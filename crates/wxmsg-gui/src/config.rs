@@ -88,6 +88,24 @@ impl AppConfig {
     }
 
     /// 转换为 wxmsg-http 的运行参数，不在这里做文件 I/O。
+    /// 有效回调地址（启用 + 非空 + 去重）。
+    pub fn effective_callback_urls(&self) -> Vec<String> {
+        let mut urls = Vec::new();
+        for callback in &self.callbacks {
+            let url = callback.url.trim();
+            if callback.enabled && !url.is_empty() && !urls.iter().any(|item| item == url) {
+                urls.push(url.to_string());
+            }
+        }
+        urls
+    }
+
+    /// 有效 token（空串视为无鉴权）。
+    pub fn effective_token(&self) -> Option<String> {
+        let token = self.token.trim();
+        (!token.is_empty()).then(|| token.to_string())
+    }
+
     pub fn to_http_config(&self) -> crate::backend::Config {
         let host = if self.host.trim().is_empty() {
             "127.0.0.1".to_string()
