@@ -9,7 +9,7 @@
 
 #![allow(non_snake_case)]
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::ffi::{c_char, c_int, c_void, OsString};
 use std::os::windows::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
@@ -99,6 +99,7 @@ static SQL_OPEN_RETURN_ORIG: AtomicU32 = AtomicU32::new(0);
 static SQL_OPEN_DB_PTR: AtomicUsize = AtomicUsize::new(0);
 static SQL_CONTACT_HANDLE: AtomicUsize = AtomicUsize::new(0);
 static SQL_DB_HANDLES: OnceLock<Mutex<Vec<usize>>> = OnceLock::new();
+static CONTACT_CACHE: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
 static RESULT_PIPE: AtomicUsize = AtomicUsize::new(0);
 static QUERY_REQUEST: OnceLock<Mutex<Option<proto::QueryDbMessage>>> = OnceLock::new();
 static STATUS0: AtomicU32 = AtomicU32::new(0);
@@ -140,6 +141,7 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
     let _ = ACKS.set(Mutex::new(VecDeque::new()));
     let _ = QUERY_REQUEST.set(Mutex::new(None));
     let _ = SQL_DB_HANDLES.set(Mutex::new(Vec::new()));
+    let _ = CONTACT_CACHE.set(Mutex::new(HashMap::new()));
 
     let dll_path = match module_path(hinst) {
         Some(path) => path,
@@ -436,6 +438,34 @@ fn poll_send_pipe(pipe: HANDLE, buffer: &mut Vec<u8>) -> bool {
                     }
                     unsafe {
                         run_pending_query(std::ptr::null_mut(), false);
+                    }
+                }
+            }
+            proto::KIND_QUERY_CONTACT => {
+                if let Some(message) = proto::decode_contact_query(&payload) {
+                    let wxid = String::from_utf8_lossy(&message.wxid).into_owned();
+                    let cached = CONTACT_CACHE
+                        .get()
+                        .and_then(|cache| cache.lock().ok().and_then(|cache| cache.get(&wxid).cloned()));
+                    let (ok, json) = match cached {
+                        Some(json) => (true, json),
+                        None => (
+                            false,
+                            format!(
+                                "{{\"error\":\"contact cache miss\",\"wxid\":\"{}\"}}",
+                                json_escape(&wxid)
+                            ),
+                        ),
+                    };
+                    let response = proto::ContactResultMessage {
+                        id: message.id,
+                        ok,
+                        json: json.into_bytes(),
+                    };
+                    if let Some(pipe) = Some(RESULT_PIPE.load(Ordering::SeqCst) as HANDLE) {
+                        if !pipe.is_null() {
+                            let _ = write_frame(pipe, &proto::encode_contact_result(&response));
+                        }
                     }
                 }
             }

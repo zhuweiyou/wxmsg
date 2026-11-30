@@ -14,6 +14,8 @@ pub const KIND_ACK: u8 = 13;
 pub const KIND_STOPPED: u8 = 14;
 pub const KIND_QUERY_DB: u8 = 20;
 pub const KIND_QUERY_RESULT: u8 = 21;
+pub const KIND_QUERY_CONTACT: u8 = 22;
+pub const KIND_CONTACT_RESULT: u8 = 23;
 
 pub const MAX_FRAME: usize = 8 * 1024 * 1024;
 
@@ -279,6 +281,64 @@ pub fn decode_query_result(payload: &[u8]) -> Option<QueryDbResult> {
         return None;
     }
     Some(QueryDbResult {
+        id,
+        ok,
+        json: reader.bytes(len)?.to_vec(),
+    })
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ContactQueryMessage {
+    pub id: u64,
+    pub wxid: Vec<u8>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ContactResultMessage {
+    pub id: u64,
+    pub ok: bool,
+    pub json: Vec<u8>,
+}
+
+pub fn encode_contact_query(message: &ContactQueryMessage) -> Vec<u8> {
+    let mut payload = Vec::with_capacity(8 + 4 + message.wxid.len());
+    put_u64(&mut payload, message.id);
+    put_u32(&mut payload, message.wxid.len() as u32);
+    payload.extend_from_slice(&message.wxid);
+    encode_frame(KIND_QUERY_CONTACT, &payload)
+}
+
+pub fn decode_contact_query(payload: &[u8]) -> Option<ContactQueryMessage> {
+    let mut reader = Reader::new(payload);
+    let id = reader.u64()?;
+    let len = reader.u32()? as usize;
+    if len == 0 || len > 256 {
+        return None;
+    }
+    Some(ContactQueryMessage {
+        id,
+        wxid: reader.bytes(len)?.to_vec(),
+    })
+}
+
+pub fn encode_contact_result(result: &ContactResultMessage) -> Vec<u8> {
+    let mut payload = Vec::with_capacity(8 + 1 + 4 + result.json.len());
+    put_u64(&mut payload, result.id);
+    payload.push(result.ok as u8);
+    put_u32(&mut payload, result.json.len() as u32);
+    payload.extend_from_slice(&result.json);
+    encode_frame(KIND_CONTACT_RESULT, &payload)
+}
+
+pub fn decode_contact_result(payload: &[u8]) -> Option<ContactResultMessage> {
+    let mut reader = Reader::new(payload);
+    let id = reader.u64()?;
+    let ok = reader.u8()? != 0;
+    let len = reader.u32()? as usize;
+    if len > 4 * 1024 * 1024 {
+        return None;
+    }
+    Some(ContactResultMessage {
         id,
         ok,
         json: reader.bytes(len)?.to_vec(),
