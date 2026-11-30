@@ -55,6 +55,8 @@ use windows_sys::Win32::System::Threading::{
 
 use wxmsg_proto as proto;
 
+pub mod contacts;
+
 pub type Result<T> = std::result::Result<T, String>;
 pub type ListenerId = u64;
 
