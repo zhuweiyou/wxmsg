@@ -7,11 +7,9 @@
 use std::collections::BTreeMap;
 use std::ffi::{c_char, c_int, c_void};
 
-pub const SQLITE_OPEN_V2: usize = 0x5A50720;
-pub const SQLITE_PREPARE: usize = 0x5A40750;
-pub const SQLITE_PREPARE_V3: usize = 0x5A55740;
-pub const SQLITE_STEP: usize = 0x35C77D0;
-pub const SQLITE_DB_HANDLE: usize = 0x5A56090;
+pub const SQLITE_OPEN_V2: usize = 0x35C8B60;
+pub const SQLITE_PREPARE: usize = 0x5A6C5F0;
+pub const SQLITE_STEP: usize = 0x5A402F0;
 pub const SQLITE_FINALIZE: usize = 0x5A40B80;
 
 /// `sqlite3_api_routines` 函数表在 Weixin.dll 4.2.0.53 中的 RVA。

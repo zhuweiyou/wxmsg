@@ -92,6 +92,12 @@ static SQL_PREPARE_V2_ORIG: AtomicUsize = AtomicUsize::new(0);
 static SQL_PREPARE_V3_ORIG: AtomicUsize = AtomicUsize::new(0);
 static SQL_STEP_ORIG: AtomicUsize = AtomicUsize::new(0);
 static SQL_DB_HANDLE_FN: AtomicUsize = AtomicUsize::new(0);
+static SQL_OPEN_TARGET: AtomicUsize = AtomicUsize::new(0);
+static SQL_OPEN_ORIG: AtomicU32 = AtomicU32::new(0);
+static SQL_OPEN_RETURN_TARGET: AtomicUsize = AtomicUsize::new(0);
+static SQL_OPEN_RETURN_ORIG: AtomicU32 = AtomicU32::new(0);
+static SQL_OPEN_DB_PTR: AtomicUsize = AtomicUsize::new(0);
+static SQL_CONTACT_HANDLE: AtomicUsize = AtomicUsize::new(0);
 static RESULT_PIPE: AtomicUsize = AtomicUsize::new(0);
 static QUERY_REQUEST: OnceLock<Mutex<Option<proto::QueryDbMessage>>> = OnceLock::new();
 static STATUS0: AtomicU32 = AtomicU32::new(0);
@@ -219,6 +225,16 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
     // 4.2.0.53 的 SQLite API 表 hook 尚未在隔离环境通过安全验证；
     // 默认关闭，避免错误函数指针导致微信崩溃。
     // install_sqlite_table_hooks(base);
+    let open_target = base + sqlite::SQLITE_OPEN_V2;
+    // open_v2 句柄捕获代码保留，但默认不启用：必须先有隔离微信实例验证
+    // 返回地址断点和 SQLCipher 句柄生命周期。
+    if false && readable(open_target as *const u8, 1) {
+        let original = *(open_target as *const u8);
+        if write_byte(open_target, 0xCC) {
+            SQL_OPEN_TARGET.store(open_target, Ordering::SeqCst);
+            SQL_OPEN_ORIG.store(original as u32, Ordering::SeqCst);
+        }
+    }
     SEND_TARGET.store(send_target, Ordering::SeqCst);
     SEND_ORIG.store(send_orig as u32, Ordering::SeqCst);
     RECV_TARGET.store(recv_target, Ordering::SeqCst);
@@ -273,6 +289,14 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
     let sql_target = SQL_PREPARE_TARGET.load(Ordering::SeqCst);
     if sql_target != 0 {
         write_byte(sql_target, SQL_PREPARE_ORIG.load(Ordering::SeqCst) as u8);
+    }
+    let open_target = SQL_OPEN_TARGET.load(Ordering::SeqCst);
+    if open_target != 0 {
+        write_byte(open_target, SQL_OPEN_ORIG.load(Ordering::SeqCst) as u8);
+    }
+    let open_return = SQL_OPEN_RETURN_TARGET.load(Ordering::SeqCst);
+    if open_return != 0 {
+        write_byte(open_return, SQL_OPEN_RETURN_ORIG.load(Ordering::SeqCst) as u8);
     }
 
     let deadline = Instant::now() + Duration::from_secs(2);
@@ -575,6 +599,51 @@ unsafe extern "system" fn veh(info: *mut EXCEPTION_POINTERS) -> i32 {
             return EXCEPTION_CONTINUE_EXECUTION;
         }
 
+        let open_target = SQL_OPEN_TARGET.load(Ordering::SeqCst);
+        if address == open_target && open_target != 0 {
+            let _ = write_byte(open_target, SQL_OPEN_ORIG.load(Ordering::SeqCst) as u8);
+            let filename = (*context).Rcx as *const u8;
+            if !filename.is_null() && readable(filename, 1) {
+                let mut length = 0usize;
+                while length < 260 && readable(filename.add(length), 1) && *filename.add(length) != 0
+                {
+                    length += 1;
+                }
+                if length > 0 {
+                    let path = std::slice::from_raw_parts(filename, length);
+                    let lower = String::from_utf8_lossy(path).to_ascii_lowercase();
+                    if lower.contains("contact.db") || lower.contains("micromsg.db") {
+                        let return_address = *((*context).Rsp as *const usize);
+                        if return_address != 0 && readable(return_address as *const u8, 1) {
+                            let original = *(return_address as *const u8);
+                            if write_byte(return_address, 0xCC) {
+                                SQL_OPEN_RETURN_TARGET.store(return_address, Ordering::SeqCst);
+                                SQL_OPEN_RETURN_ORIG.store(original as u32, Ordering::SeqCst);
+                                SQL_OPEN_DB_PTR.store((*context).Rdx as usize, Ordering::SeqCst);
+                            }
+                        }
+                    }
+                }
+            }
+            return EXCEPTION_CONTINUE_EXECUTION;
+        }
+
+        let open_return = SQL_OPEN_RETURN_TARGET.load(Ordering::SeqCst);
+        if address == open_return && open_return != 0 {
+            let _ = write_byte(open_return, SQL_OPEN_RETURN_ORIG.load(Ordering::SeqCst) as u8);
+            let db_ptr = SQL_OPEN_DB_PTR.load(Ordering::SeqCst) as *const *mut c_void;
+            if !db_ptr.is_null() && readable(db_ptr as *const u8, std::mem::size_of::<usize>()) {
+                let db = *db_ptr;
+                if !db.is_null() {
+                    SQL_CONTACT_HANDLE.store(db as usize, Ordering::SeqCst);
+                }
+            }
+            SQL_OPEN_RETURN_TARGET.store(0, Ordering::SeqCst);
+            SQL_OPEN_DB_PTR.store(0, Ordering::SeqCst);
+            (*context).EFlags |= 0x100;
+            return EXCEPTION_CONTINUE_EXECUTION;
+        }
+
         return EXCEPTION_CONTINUE_SEARCH;
     }
 
@@ -599,6 +668,13 @@ unsafe extern "system" fn veh(info: *mut EXCEPTION_POINTERS) -> i32 {
                     == SQL_PREPARE_ORIG.load(Ordering::SeqCst) as u8
             {
                 let _ = write_byte(sql_target, 0xCC);
+            }
+            let open_target = SQL_OPEN_TARGET.load(Ordering::SeqCst);
+            if open_target != 0
+                && unsafe { *(open_target as *const u8) }
+                    == SQL_OPEN_ORIG.load(Ordering::SeqCst) as u8
+            {
+                let _ = write_byte(open_target, 0xCC);
             }
         }
         return EXCEPTION_CONTINUE_EXECUTION;
@@ -815,6 +891,12 @@ unsafe fn run_pending_query_inner(db: *mut c_void) -> bool {
         return false;
     };
     let mut active_db = db;
+    if active_db.is_null() {
+        let captured = SQL_CONTACT_HANDLE.load(Ordering::SeqCst);
+        if captured != 0 {
+            active_db = captured as *mut c_void;
+        }
+    }
     let probe_sql =
         "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('contact','chat_room')";
     let mut open_error = String::new();
