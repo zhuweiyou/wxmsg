@@ -22,13 +22,7 @@ cargo test -p wxmsg-gui
 cargo build --release -p wxmsg-gui -p wxmsg-hook
 ```
 
-本机 macOS 可以编译并运行 GUI 查看界面：
-
-```bash
-cargo run -p wxmsg-gui
-```
-
-macOS 上 `wxmsg-gui` 使用 `src/backend.rs` 的预览后端：GUI 正常打开，但注入、卸载、监听会返回“当前平台仅用于查看 GUI”错误，这是预期行为。Windows 目标才使用真实的 `wxmsg-http` 后端。
+`wxmsg-gui` 只支持 Windows 目标 `x86_64-pc-windows-msvc`，直接使用真实的 `wxmsg-http` 后端；非 Windows 预览后端已移除。
 
 ## GUI（wxmsg-gui）
 
@@ -45,7 +39,6 @@ macOS 上 `wxmsg-gui` 使用 `src/backend.rs` 的预览后端：GUI 正常打开
   url = "http://127.0.0.1:8080/msg"
   enabled = true
   ```
-- 旧版单字符串 `callback_url` 会在读取时自动迁移为 `callbacks` 中的一条启用记录。
 - GUI 提供的功能：启动/停止 HTTP 服务、注入、卸载、监听/取消监听、最近 100 条消息表格。
 - GUI 不发送消息；发送由业务方收到回调后反向调用 HTTP API。
 - 配置修改后立即写回文件，用户手动编辑文件后下次启动生效。
@@ -67,7 +60,7 @@ pub struct Config {
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/health` | 服务信息与注入状态 |
+| GET | `/health` | 服务信息、注入/监听/队列/回调状态 |
 | POST | `/inject` | 注入 Hook 并自动开始监听；重复注入 409 |
 | POST | `/unload` | 卸载 Hook |
 | POST | `/listen` | 开始监听消息 |
@@ -75,7 +68,6 @@ pub struct Config {
 | POST | `/send_text` | 发送文本 |
 | POST | `/send_image` | 发送本地图片 |
 | POST | `/send_video` | 发送本地视频 |
-| GET | `/status` | 注入、监听、回调地址、队列状态 |
 
 响应格式统一为：
 
@@ -96,7 +88,7 @@ pub struct Config {
 
 - `HttpServer::start` 会校验每个回调地址，只支持 `http://`。
 - 回调 URL 支持 IPv6，实际连接地址和 Host 头会带方括号。
-- 状态与底层 `wxmsg::is_connected()` 联动；DLL 管道断开时 `/status` 不再假报注入中，`/unload` 会清理本地会话。
+- 状态与底层 `wxmsg::is_connected()` 联动；DLL 管道断开时 `/health` 不再假报注入中，`/unload` 会清理本地会话。
 - 方法不允许返回 405；请求体超限返回 JSON 413。
 
 ## 核心库

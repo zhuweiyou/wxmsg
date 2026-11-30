@@ -14,6 +14,11 @@ use std::time::Duration;
 
 use serde::Serialize;
 
+/// 校验回调地址；当前只接受 `http://`。
+pub fn validate_callback_url(url: &str) -> Result<(), String> {
+    callback::validate_http_url(url)
+}
+
 /// HTTP 服务运行参数。
 #[derive(Clone, Debug)]
 pub struct Config {
@@ -98,8 +103,8 @@ impl Service {
     }
 
     /// 运行时热更新回调地址列表（改配置后无需重启服务）。
-    pub fn update_callbacks(&self, urls: Vec<String>) {
-        self.state.update_callback_urls(urls);
+    pub fn update_callbacks(&self, urls: Vec<String>) -> Result<(), String> {
+        self.state.update_callback_urls(urls)
     }
 
     /// 运行时热更新 token（改配置后无需重启服务）。
@@ -133,7 +138,7 @@ impl HttpServer {
             .callback_urls
             .iter()
             .map(|url| {
-                callback::validate_http_url(url)?;
+                validate_callback_url(url)?;
                 Ok::<String, String>(url.clone())
             })
             .collect::<Result<Vec<_>, _>>()?;

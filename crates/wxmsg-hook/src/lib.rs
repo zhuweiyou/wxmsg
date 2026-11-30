@@ -70,8 +70,10 @@ const OUT_VIDEO: u8 = 2;
 /// 单个 `GetCoroCtx` 断点内最多连续发送的消息数。
 /// 上限存在的意义是避免单次回调长时间占用微信协程线程，剩余消息由下个断点续排。
 const BATCH_LIMIT: usize = 64;
-/// 单条消息的最大尝试次数，达到后向宿主机回一个失败 ACK。
-const MAX_ATTEMPTS: u8 = 3;
+/// 单条消息的最大重试次数，达到后向宿主机回一个失败 ACK。
+const MAX_RETRIES: u8 = 3;
+/// 借协程上下文持续失败时，最多等待多久后向宿主机回失败 ACK。
+const BORROW_WAIT_TIMEOUT: Duration = Duration::from_secs(2);
 
 struct Message {
     id: u64,
@@ -79,6 +81,8 @@ struct Message {
     wxid: Vec<u8>,
     payload: Vec<u8>,
     attempts: u8,
+    /// 首次借上下文失败后设置；超过该时间仍借不到就回失败 ACK。
+    borrow_deadline: Option<Instant>,
 }
 
 static HINST: AtomicUsize = AtomicUsize::new(0);
@@ -345,6 +349,7 @@ fn poll_send_pipe(pipe: HANDLE, buffer: &mut Vec<u8>) -> bool {
                                 wxid: message.wxid,
                                 payload: message.content,
                                 attempts: 0,
+                                borrow_deadline: None,
                             });
                         }
                     }
@@ -360,6 +365,7 @@ fn poll_send_pipe(pipe: HANDLE, buffer: &mut Vec<u8>) -> bool {
                                 wxid: message.wxid,
                                 payload: message.path,
                                 attempts: 0,
+                                borrow_deadline: None,
                             });
                         }
                     }
@@ -375,6 +381,7 @@ fn poll_send_pipe(pipe: HANDLE, buffer: &mut Vec<u8>) -> bool {
                                 wxid: message.wxid,
                                 payload: message.path,
                                 attempts: 0,
+                                borrow_deadline: None,
                             });
                         }
                     }
@@ -502,8 +509,8 @@ unsafe extern "system" fn veh(info: *mut EXCEPTION_POINTERS) -> i32 {
                 let base = BASE.load(Ordering::SeqCst);
                 let first = pop_first_message();
                 if let Some(first) = first {
-                    // 先取消息再借 ctx（review#1 阻塞问题）：借 ctx 失败时把消息
-                    // 放回队头，绝不丢弃、也不让宿主等到超时。
+                    // 先取消息再借 ctx：借 ctx 失败时把消息放回队头，并记录等待截止时间；
+                    // 持续失败超过截止时间后回失败 ACK，避免队头永久阻塞。
                     match borrow_ctx(base) {
                         Some(ctx) => {
                             let mut pending = Some(first);
@@ -531,7 +538,7 @@ unsafe extern "system" fn veh(info: *mut EXCEPTION_POINTERS) -> i32 {
                                         ok: true,
                                         status0,
                                     });
-                                } else if message.attempts < MAX_ATTEMPTS {
+                                } else if message.attempts < MAX_RETRIES {
                                     requeue_front(message);
                                     // 失败重试时退出本批，下个断点再试。
                                     break;
@@ -545,10 +552,8 @@ unsafe extern "system" fn veh(info: *mut EXCEPTION_POINTERS) -> i32 {
                             }
                         }
                         None => {
-                            // 借 ctx 失败：消息原样放回队头（review#1），下个断点重试。
-                            // 不消耗 attempts，因为这是环境暂不可用（截图/转发等占用），
-                            // 不是消息本身发送失败。
-                            queue_front_raw(first);
+                            // 借 ctx 失败：不消耗发送重试次数，但受等待截止时间约束。
+                            queue_front_after_borrow_failure(first);
                         }
                     }
                 }
@@ -634,8 +639,22 @@ fn requeue_front(message: Message) {
     }
 }
 
-/// 借 ctx 失败等「环境暂不可用」场景：原样放回队头，不消耗 attempts。
-fn queue_front_raw(message: Message) {
+/// 借 ctx 失败时记录等待截止时间；超时后回失败 ACK，避免队头永久阻塞。
+fn queue_front_after_borrow_failure(mut message: Message) {
+    let now = Instant::now();
+    let deadline = message
+        .borrow_deadline
+        .unwrap_or_else(|| now + BORROW_WAIT_TIMEOUT);
+    if now >= deadline {
+        push_ack(proto::AckMessage {
+            id: message.id,
+            ok: false,
+            status0: 0,
+        });
+        return;
+    }
+
+    message.borrow_deadline = Some(deadline);
     if let Some(queue) = QUEUE.get() {
         if let Ok(mut queue) = queue.lock() {
             queue.push_front(message);
@@ -1020,9 +1039,15 @@ fn token_from_path(path: &Path) -> Option<String> {
 mod tests {
     use super::*;
 
+    /// 队列测试串行执行，避免多个测试互相清空全局 QUEUE。
+    static TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     /// 测试专用的队列复位：清空并重新初始化全局队列。
-    /// `OnceLock` 只能 set 一次，所以用 clear 而非重新 set。
-    fn reset_queue() {
+    /// 返回值持有测试锁，直到测试结束。
+    fn reset_queue() -> std::sync::MutexGuard<'static, ()> {
+        let guard = TEST_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         match QUEUE.get() {
             Some(queue) => {
                 if let Ok(mut queue) = queue.lock() {
@@ -1033,6 +1058,7 @@ mod tests {
                 let _ = QUEUE.set(Mutex::new(VecDeque::new()));
             }
         }
+        guard
     }
 
     fn sample(id: u64, attempts: u8) -> Message {
@@ -1042,12 +1068,13 @@ mod tests {
             wxid: b"test_wxid".to_vec(),
             payload: b"hello".to_vec(),
             attempts,
+            borrow_deadline: None,
         }
     }
 
     #[test]
-    fn queue_front_raw_keeps_attempts() {
-        reset_queue();
+    fn queue_front_after_borrow_failure_keeps_attempts() {
+        let _test_guard = reset_queue();
         let queue = QUEUE.get().unwrap();
         queue.lock().unwrap().push_back(sample(1, 0));
         queue.lock().unwrap().push_back(sample(2, 1));
@@ -1056,20 +1083,45 @@ mod tests {
         assert_eq!(first.id, 1);
         assert_eq!(first.attempts, 0);
 
-        // 借 ctx 失败：原样放回队头
-        queue_front_raw(first);
+        // 借 ctx 失败：原样放回队头，并设置等待截止时间
+        queue_front_after_borrow_failure(first);
         {
             let guard = queue.lock().unwrap();
             let top = guard.front().unwrap();
             assert_eq!(top.id, 1);
             assert_eq!(top.attempts, 0, "借 ctx 失败不应消耗 attempts");
+            assert!(top.borrow_deadline.is_some(), "应记录等待截止时间");
             assert_eq!(guard.len(), 2, "不应丢消息");
         }
     }
 
     #[test]
+    fn expired_borrow_deadline_returns_failure_ack() {
+        let _test_guard = reset_queue();
+        match ACKS.get() {
+            Some(acks) => acks.lock().unwrap().clear(),
+            None => {
+                let _ = ACKS.set(Mutex::new(VecDeque::new()));
+            }
+        }
+
+        let mut message = sample(42, 0);
+        message.borrow_deadline = Some(Instant::now() - Duration::from_secs(1));
+        queue_front_after_borrow_failure(message);
+
+        assert!(
+            QUEUE.get().unwrap().lock().unwrap().is_empty(),
+            "超时消息不应继续占用队头"
+        );
+        let acks = ACKS.get().unwrap().lock().unwrap();
+        assert_eq!(acks.len(), 1);
+        assert_eq!(acks[0].id, 42);
+        assert!(!acks[0].ok);
+    }
+
+    #[test]
     fn requeue_front_increments_attempts() {
-        reset_queue();
+        let _test_guard = reset_queue();
         let queue = QUEUE.get().unwrap();
         queue.lock().unwrap().push_back(sample(9, 1));
 
@@ -1085,7 +1137,7 @@ mod tests {
 
     #[test]
     fn pop_first_preserves_fifo_order() {
-        reset_queue();
+        let _test_guard = reset_queue();
         let queue = QUEUE.get().unwrap();
         for i in 0..5u64 {
             queue.lock().unwrap().push_back(sample(i, 0));
@@ -1116,7 +1168,7 @@ mod tests {
     #[test]
     fn batch_limit_is_sane() {
         assert!(BATCH_LIMIT >= 1);
-        assert!(MAX_ATTEMPTS >= 1);
-        assert!(BATCH_LIMIT >= MAX_ATTEMPTS as usize);
+        assert!(MAX_RETRIES >= 1);
+        assert!(BATCH_LIMIT >= MAX_RETRIES as usize);
     }
 }

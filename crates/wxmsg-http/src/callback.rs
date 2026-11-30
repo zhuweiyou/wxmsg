@@ -87,7 +87,7 @@ impl CallbackQueue {
     }
 }
 
-/// 启动回调后台线程，返回投递队列。进程生命周期内只启动一次。
+/// 启动回调后台线程，返回投递队列；地址移除时由 `shutdown` 停止。
 pub fn start_worker(url: String, events: crate::server::EventLog) -> Arc<CallbackQueue> {
     let queue = Arc::new(CallbackQueue::new(CALLBACK_QUEUE_CAPACITY));
     let worker_queue = queue.clone();

@@ -170,7 +170,11 @@ impl AppState {
     /// 运行时热更新回调地址列表（改配置后无需重启服务）。
     ///
     /// 未变化的地址沿用原队列（不清空其缓冲），新增的建新队列，移除的关闭旧队列。
-    pub(crate) fn update_callback_urls(&self, urls: Vec<String>) {
+    pub(crate) fn update_callback_urls(&self, urls: Vec<String>) -> Result<(), String> {
+        for url in &urls {
+            crate::callback::validate_http_url(url)?;
+        }
+
         let mut guard = match self.callbacks.lock() {
             Ok(guard) => guard,
             Err(poisoned) => poisoned.into_inner(),
@@ -209,6 +213,7 @@ impl AppState {
                 format!("回调地址 {count} 个: {summary}"),
             );
         }
+        Ok(())
     }
 
     /// 仅注入 Hook，不注册消息订阅。重复注入返回 409。
@@ -281,7 +286,6 @@ impl AppState {
         Ok(())
     }
 
-    /// 唯一的消息消费线程：只做回调队列投递，不做网络 I/O。
     /// 唯一的消息消费线程：只做回调队列投递，不做网络 I/O。
     fn start_message_pump(&self, subscription: wxmsg::Subscription) {
         let callbacks = self.callbacks.clone();
@@ -453,7 +457,6 @@ pub(crate) fn build_router(state: Arc<AppState>) -> Router {
         .route("/send_video", post(send_video))
         .route("/listen", post(listen))
         .route("/unlisten", post(unlisten))
-        .route("/status", get(status))
         .fallback(fallback)
         .method_not_allowed_fallback(method_not_allowed)
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
@@ -540,13 +543,6 @@ async fn health(State(state): State<Arc<AppState>>) -> Response {
     ok_response(json!({
         "service": "wxmsg-http",
         "version": env!("CARGO_PKG_VERSION"),
-        "injected": state.is_injected(),
-        "uptime_secs": state.uptime_secs(),
-    }))
-}
-
-async fn status(State(state): State<Arc<AppState>>) -> Response {
-    ok_response(json!({
         "injected": state.is_injected(),
         "listener": state.is_listening(),
         "queued": state.queued(),
@@ -811,21 +807,6 @@ mod tests {
         assert_eq!(value["ok"], true);
         assert_eq!(value["data"]["service"], "wxmsg-http");
         assert_eq!(value["data"]["injected"], false);
-    }
-
-    #[tokio::test]
-    async fn status_reports_flags() {
-        let response = test_app(None)
-            .oneshot(
-                HttpRequest::builder()
-                    .uri("/status")
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .expect("请求应成功");
-        assert_eq!(response.status(), StatusCode::OK);
-        let value = body_json(response).await;
         assert_eq!(value["data"]["listener"], false);
         assert_eq!(value["data"]["queued"], 0);
         assert_eq!(value["data"]["callbacks"], 0);
@@ -989,7 +970,9 @@ mod tests {
         assert_eq!(state.callback_urls().len(), 2);
 
         // 换成 1 个新地址
-        state.update_callback_urls(vec!["http://127.0.0.1:1/c".to_string()]);
+        state
+            .update_callback_urls(vec!["http://127.0.0.1:1/c".to_string()])
+            .expect("合法回调地址应更新成功");
         assert_eq!(state.callback_count(), 1, "热更新后数量应为 1");
         assert_eq!(
             state.callback_urls(),
@@ -997,12 +980,26 @@ mod tests {
         );
 
         // 增加到 3 个
-        state.update_callback_urls(vec![
-            "http://127.0.0.1:1/c".to_string(),
-            "http://127.0.0.1:1/d".to_string(),
-            "http://127.0.0.1:1/e".to_string(),
-        ]);
+        state
+            .update_callback_urls(vec![
+                "http://127.0.0.1:1/c".to_string(),
+                "http://127.0.0.1:1/d".to_string(),
+                "http://127.0.0.1:1/e".to_string(),
+            ])
+            .expect("合法回调地址应更新成功");
         assert_eq!(state.callback_count(), 3, "热更新后数量应为 3");
+    }
+
+    #[test]
+    fn update_callback_urls_rejects_invalid_url_without_changing_entries() {
+        let state = AppState::new(None, vec!["http://127.0.0.1:1/a".to_string()]);
+        let result = state.update_callback_urls(vec!["https://127.0.0.1/b".to_string()]);
+        assert!(result.is_err(), "https 回调地址应被拒绝");
+        assert_eq!(
+            state.callback_urls(),
+            vec!["http://127.0.0.1:1/a".to_string()],
+            "失败时不应替换已有回调"
+        );
     }
 
     #[test]

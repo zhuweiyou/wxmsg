@@ -1,10 +1,9 @@
 //! wxmsg 桌面程序：内置 HTML/CSS（Bootstrap）界面的 WebView 外壳。
 //!
-//! 配置由 `config.rs` 读写，Windows 通过 `wxmsg-http` 控制真实 Hook；
-//! 其他平台使用预览后端，只展示界面。
+//! 配置由 `config.rs` 读写，通过 `wxmsg-http` 控制真实 Hook。
 
-// Windows 上以 GUI 子系统启动，避免双击时额外弹出命令行窗口。
-#![cfg_attr(windows, windows_subsystem = "windows")]
+// 以 GUI 子系统启动，避免双击时额外弹出命令行窗口。
+#![windows_subsystem = "windows"]
 
 mod backend;
 mod config;
@@ -110,9 +109,7 @@ impl WebApp {
 
     fn stop_server(&mut self) -> Result<(), String> {
         if let Some(service) = self.service.take() {
-            if backend::IS_WINDOWS {
-                let _ = service.unload();
-            }
+            let _ = service.unload();
         }
         if let Some(mut server) = self.server.take() {
             server.stop()?;
@@ -145,7 +142,10 @@ impl WebApp {
     /// 必须在 Rust 侧发起：WebView 里的 `fetch` 会被 CORS 拦下（即便是 localhost）。
     /// 结果先入队，由下一轮 `snapshot` 带回前端。
     fn test_callback(&mut self, id: String, url: String) {
-        if !url.starts_with("http://") {
+        let is_http = url
+            .get(..7)
+            .is_some_and(|scheme| scheme.eq_ignore_ascii_case("http://"));
+        if !is_http {
             self.log_line(format!("回调测试失败: 不支持的地址 {url}"));
             if let Ok(mut queue) = self.test_results.lock() {
                 queue.push(json!({
@@ -160,7 +160,8 @@ impl WebApp {
         self.log_line(format!("回调测试: {url}"));
 
         let body = serde_json::to_vec(&json!({
-            "type": 1,
+            "seq": 0,
+            "msg_type": 1,
             "from": "wxmsg-test",
             "content": "wxmsg 回调连通性测试",
             "msg_id": 0,
@@ -202,6 +203,15 @@ impl WebApp {
                     .unwrap_or(false);
                 match serde_json::from_value::<AppConfig>(config.clone()) {
                     Ok(config) => {
+                        let callback_urls = config.effective_callback_urls();
+                        for url in &callback_urls {
+                            if let Err(error) = backend::validate_callback_url(url) {
+                                return Some((
+                                    "danger".to_string(),
+                                    format!("回调地址无效: {error}"),
+                                ));
+                            }
+                        }
                         if let Err(error) = config.save(&self.config_path) {
                             return Some(("danger".to_string(), error.to_string()));
                         }
@@ -224,7 +234,12 @@ impl WebApp {
                         // 统一应用可热更项：token + 回调列表
                         if let Some(service) = &self.service {
                             service.update_token(self.config.effective_token());
-                            service.update_callbacks(self.config.effective_callback_urls());
+                            if let Err(error) = service.update_callbacks(callback_urls) {
+                                return Some((
+                                    "danger".to_string(),
+                                    format!("更新回调地址失败: {error}"),
+                                ));
+                            }
                         }
                         self.log_line(format!("配置已保存: {}", self.config_path.display()));
 
@@ -350,9 +365,7 @@ impl WebApp {
 impl Drop for WebApp {
     fn drop(&mut self) {
         if let Some(service) = self.service.take() {
-            if backend::IS_WINDOWS {
-                let _ = service.unload();
-            }
+            let _ = service.unload();
         }
         if let Some(mut server) = self.server.take() {
             let _ = server.stop();
@@ -360,36 +373,59 @@ impl Drop for WebApp {
     }
 }
 
+/// 解析测试回调使用的 http URL，返回 Host、连接地址和请求路径。
+fn parse_http_target(url: &str) -> Result<(String, String, String), String> {
+    let Some(scheme) = url.get(..7) else {
+        return Err("只支持 http:// 地址".to_string());
+    };
+    if !scheme.eq_ignore_ascii_case("http://") {
+        return Err("只支持 http:// 地址".to_string());
+    }
+    let rest = &url[7..];
+    let (host_port, raw_path) = match rest.find(|character| character == '/' || character == '?') {
+        Some(index) => (&rest[..index], &rest[index..]),
+        None => (rest, "/"),
+    };
+    if host_port.is_empty() {
+        return Err("回调地址缺少主机名".to_string());
+    }
+    let path = if raw_path.starts_with('/') {
+        raw_path.to_string()
+    } else if raw_path.starts_with('?') {
+        format!("/{raw_path}")
+    } else {
+        "/".to_string()
+    };
+    let addr = if host_port.starts_with('[') {
+        if host_port.contains("]:") {
+            host_port.to_string()
+        } else {
+            format!("{host_port}:80")
+        }
+    } else if host_port.contains(':') {
+        host_port.to_string()
+    } else {
+        format!("{host_port}:80")
+    };
+    Ok((host_port.to_string(), addr, path))
+}
+
 /// 向指定 http 地址 POST 一段 JSON，返回状态码。
 ///
 /// 手写最简 HTTP/1.1，避免给 GUI 引入 async 运行时依赖。
-#[cfg(windows)]
 fn post_json(url: &str, body: &[u8]) -> Result<u16, String> {
     use std::io::{Read, Write};
     use std::net::TcpStream;
     use std::time::Duration;
 
-    if !url.starts_with("http://") {
-        return Err("只支持 http:// 地址".to_string());
-    }
-    let rest = &url["http://".len()..];
-    let (host_port, path) = match rest.find('/') {
-        Some(index) => (&rest[..index], &rest[index..]),
-        None => (rest, "/"),
-    };
-    let addr = if host_port.contains(':') {
-        host_port.to_string()
-    } else {
-        format!("{host_port}:80")
-    };
-
+    let (host_header, addr, path) = parse_http_target(url)?;
     let mut stream =
         TcpStream::connect(&addr).map_err(|error| format!("连接 {addr} 失败: {error}"))?;
     let _ = stream.set_read_timeout(Some(Duration::from_secs(8)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(8)));
 
     let request = format!(
-        "POST {path} HTTP/1.1\r\nHost: {host_port}\r\nContent-Type: application/json\r\n\
+        "POST {path} HTTP/1.1\r\nHost: {host_header}\r\nContent-Type: application/json\r\n\
          Content-Length: {}\r\nConnection: close\r\nUser-Agent: wxmsg-gui\r\n\r\n",
         body.len()
     );
@@ -408,13 +444,7 @@ fn post_json(url: &str, body: &[u8]) -> Result<u16, String> {
         .ok_or_else(|| "响应格式无效".to_string())
 }
 
-#[cfg(not(windows))]
-fn post_json(_url: &str, _body: &[u8]) -> Result<u16, String> {
-    Err("当前平台仅用于查看 GUI".to_string())
-}
-
 /// 把文本写入 Windows 剪贴板（CF_UNICODETEXT）。
-#[cfg(windows)]
 fn copy_to_clipboard(text: &str) -> Result<(), String> {
     use std::ptr;
     extern "system" {
@@ -444,7 +474,7 @@ fn copy_to_clipboard(text: &str) -> Result<(), String> {
             std::thread::sleep(std::time::Duration::from_millis(30));
         }
         if !opened {
-            return Err("无法打开剪贴板（可能被其它程序占用）".to_string());
+            return Err("打开剪贴板失败（可能被其它程序占用）".to_string());
         }
 
         let handle = GlobalAlloc(GMEM_MOVEABLE, bytes);
@@ -470,11 +500,6 @@ fn copy_to_clipboard(text: &str) -> Result<(), String> {
         CloseClipboard();
     }
     Ok(())
-}
-
-#[cfg(not(windows))]
-fn copy_to_clipboard(_text: &str) -> Result<(), String> {
-    Err("当前平台仅用于查看 GUI".to_string())
 }
 
 fn send_state(app: &Rc<RefCell<WebApp>>, slot: &WebViewSlot, notice: Option<(String, String)>) {
@@ -602,4 +627,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         let _ = &window;
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_http_target;
+
+    #[test]
+    fn parses_query_without_path() {
+        let (host, addr, path) =
+            parse_http_target("http://127.0.0.1:8080?x=1").expect("URL 应解析成功");
+        assert_eq!(host, "127.0.0.1:8080");
+        assert_eq!(addr, "127.0.0.1:8080");
+        assert_eq!(path, "/?x=1");
+    }
+
+    #[test]
+    fn parses_ipv6_default_port() {
+        let (host, addr, path) = parse_http_target("HTTP://[::1]?x=1").expect("URL 应解析成功");
+        assert_eq!(host, "[::1]");
+        assert_eq!(addr, "[::1]:80");
+        assert_eq!(path, "/?x=1");
+    }
 }
