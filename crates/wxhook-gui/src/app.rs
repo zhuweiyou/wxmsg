@@ -112,7 +112,7 @@ impl App {
         }
 
         nwg::Window::builder()
-            .size((1120, 760))
+            .size((760, 420))
             .position((200, 120))
             .center(true)
             .title("wxhook")
@@ -121,23 +121,23 @@ impl App {
 
         label_builder()
             .parent(&app.window)
-            .position((16, 12))
-            .size((80, 24))
+            .position((16, 386))
+            .size((728, 22))
             .text("")
             .build(&mut app.notice_label)
             .expect("label");
         label_builder()
             .parent(&app.window)
-            .position((16, 38))
-            .size((1080, 22))
+            .position((16, 10))
+            .size((728, 22))
             .text("")
             .build(&mut app.top_status)
             .expect("label");
 
         nwg::TabsContainer::builder()
             .parent(&app.window)
-            .position((16, 66))
-            .size((1088, 660))
+            .position((12, 38))
+            .size((736, 338))
             .build(&mut app.tabs)
             .expect("tabs");
         for (tab, text) in [
@@ -158,8 +158,8 @@ impl App {
         // ---------------- 概览 ----------------
         label_builder()
             .parent(&app.tab_overview)
-            .position((20, 20))
-            .size((1020, 150))
+            .position((20, 16))
+            .size((700, 110))
             .text("")
             .build(&mut app.overview_text)
             .expect("label");
@@ -172,7 +172,7 @@ impl App {
         ] {
             nwg::Button::builder()
                 .parent(&app.tab_overview)
-                .position((x, 190))
+                .position((x, 150))
                 .size((w, 26))
                 .text(text)
                 .build(btn)
@@ -182,8 +182,8 @@ impl App {
         // ---------------- 消息 ----------------
         nwg::ListView::builder()
             .parent(&app.tab_messages)
-            .position((12, 12))
-            .size((1040, 540))
+            .position((12, 10))
+            .size((700, 290))
             .list_style(nwg::ListViewStyle::Detailed)
             .ex_flags(nwg::ListViewExFlags::FULL_ROW_SELECT | nwg::ListViewExFlags::GRID)
             .item_count(0)
@@ -196,64 +196,68 @@ impl App {
         app.messages_view.insert_column("发送者");
         app.messages_view.insert_column("类型");
         app.messages_view.insert_column("内容");
-        app.messages_view.set_column_width(0, 130);
-        app.messages_view.set_column_width(1, 90);
-        app.messages_view.set_column_width(2, 120);
-        app.messages_view.set_column_width(3, 100);
-        app.messages_view.set_column_width(4, 60);
-        app.messages_view.set_column_width(5, 490);
+        app.messages_view.set_column_width(0, 110);
+        app.messages_view.set_column_width(1, 70);
+        app.messages_view.set_column_width(2, 90);
+        app.messages_view.set_column_width(3, 70);
+        app.messages_view.set_column_width(4, 50);
+        app.messages_view.set_column_width(5, 310);
 
         // ---------------- 注入参数 ----------------
         label_builder()
             .parent(&app.tab_inject)
-            .position((20, 20))
-            .size((120, 22))
+            .position((20, 18))
+            .size((90, 20))
             .text("Hook DLL")
             .build(&mut app.lbl_dll)
             .expect("label");
         nwg::TextInput::builder()
             .parent(&app.tab_inject)
-            .position((20, 44))
-            .size((360, 26))
+            .position((20, 38))
+            .size((300, 24))
             .text(&cfg.inject.dll)
             .build(&mut app.inject_dll)
             .expect("inject_dll");
         label_builder()
             .parent(&app.tab_inject)
-            .position((20, 80))
-            .size((160, 22))
+            .position((20, 70))
+            .size((110, 20))
             .text("Weixin.exe 路径")
             .build(&mut app.lbl_weixin)
             .expect("label");
         nwg::TextInput::builder()
             .parent(&app.tab_inject)
-            .position((20, 104))
-            .size((760, 26))
+            .position((20, 90))
+            .size((480, 24))
             .text(&cfg.inject.weixin_path)
             .build(&mut app.inject_weixin)
             .expect("inject_weixin");
         label_builder()
             .parent(&app.tab_inject)
-            .position((800, 80))
-            .size((120, 22))
+            .position((520, 70))
+            .size((100, 20))
             .text("Hook HTTP 端口")
             .build(&mut app.lbl_inject_port)
             .expect("label");
         nwg::TextInput::builder()
             .parent(&app.tab_inject)
-            .position((800, 104))
-            .size((150, 26))
+            .position((520, 90))
+            .size((80, 24))
             .text(&cfg.inject.port.to_string())
             .build(&mut app.inject_port)
             .expect("inject_port");
-        let y = 150;
-        for (cb, text, x) in [
-            (&mut app.chk_decrypt_img, "decrypt_img", 20),
-            (&mut app.chk_auto_login, "auto_login", 200),
-            (&mut app.chk_resend, "resend", 380),
-            (&mut app.chk_http_mode, "http_mode", 560),
-            (&mut app.chk_group_member_event, "group_member_event", 740),
-            (&mut app.chk_revoke_msg_event, "revoke_msg_event", 920),
+        for (cb, text, x, y) in [
+            (&mut app.chk_decrypt_img, "decrypt_img", 20, 128),
+            (&mut app.chk_auto_login, "auto_login", 200, 128),
+            (&mut app.chk_resend, "resend", 380, 128),
+            (&mut app.chk_http_mode, "http_mode", 560, 128),
+            (
+                &mut app.chk_group_member_event,
+                "group_member_event",
+                20,
+                152,
+            ),
+            (&mut app.chk_revoke_msg_event, "revoke_msg_event", 200, 152),
         ] {
             nwg::CheckBox::builder()
                 .parent(&app.tab_inject)
@@ -265,28 +269,28 @@ impl App {
         }
         nwg::CheckBox::builder()
             .parent(&app.tab_inject)
-            .position((20, 184))
+            .position((380, 152))
             .size((170, 24))
             .text("hook_silk")
             .build(&mut app.chk_hook_silk)
             .expect("checkbox");
         nwg::CheckBox::builder()
             .parent(&app.tab_inject)
-            .position((200, 184))
+            .position((560, 152))
             .size((170, 24))
             .text("handle_quoted_msg")
             .build(&mut app.chk_handle_quoted_msg)
             .expect("checkbox");
         nwg::Button::builder()
             .parent(&app.tab_inject)
-            .position((20, 230))
+            .position((20, 190))
             .size((84, 26))
             .text("保存配置")
             .build(&mut app.btn_save_inject)
             .expect("button");
         nwg::Button::builder()
             .parent(&app.tab_inject)
-            .position((140, 230))
+            .position((112, 190))
             .size((100, 26))
             .text("保存并注入")
             .build(&mut app.btn_save_inject_and_inject)
@@ -296,20 +300,20 @@ impl App {
         label_builder()
             .parent(&app.tab_callbacks)
             .position((20, 16))
-            .size((1000, 22))
+            .size((700, 22))
             .text("每行一个回调地址；行首加 # 表示停用。")
             .build(&mut app.lbl_callbacks_help)
             .expect("label");
         nwg::TextBox::builder()
             .parent(&app.tab_callbacks)
-            .position((20, 44))
-            .size((1000, 480))
+            .position((20, 40))
+            .size((700, 260))
             .text(&callback_text(&cfg.callbacks))
             .build(&mut app.callbacks_text)
             .expect("callbacks text");
         nwg::Button::builder()
             .parent(&app.tab_callbacks)
-            .position((20, 540))
+            .position((20, 312))
             .size((84, 26))
             .text("保存配置")
             .build(&mut app.btn_save_callbacks)
@@ -353,8 +357,8 @@ impl App {
             .expect("label");
         nwg::TextInput::builder()
             .parent(&app.tab_service)
-            .position((480, 44))
-            .size((300, 26))
+            .position((470, 44))
+            .size((250, 26))
             .text(&cfg.token)
             .build(&mut app.token_input)
             .expect("token");
@@ -369,15 +373,15 @@ impl App {
         // ---------------- 运行日志 ----------------
         nwg::TextBox::builder()
             .parent(&app.tab_log)
-            .position((12, 12))
-            .size((1040, 540))
+            .position((12, 10))
+            .size((700, 260))
             .text("")
             .readonly(true)
             .build(&mut app.log_box)
             .expect("log box");
         nwg::Button::builder()
             .parent(&app.tab_log)
-            .position((12, 560))
+            .position((12, 278))
             .size((84, 26))
             .text("清空日志")
             .build(&mut app.btn_clear_log)
@@ -718,14 +722,14 @@ impl App {
                 cb_count,
             );
             let overview = format!(
-                "服务地址: {}\n服务状态: {}\nHook 状态: {}\n登录状态: {}\nwxid: {}\n微信 PID: {}\n注入中: {}\n\n点击「注入」按钮：已有微信原地附加，不重启微信；没有微信则自动启动并注入。关闭窗口时自动卸载 Hook，微信保持运行。",
+                "服务地址：{}    服务状态：{}    注入中：{}\nHook 状态：{}    登录状态：{}\nwxid：{}    微信 PID：{}\n\n点击「注入」按钮：已有微信原地附加，不重启微信；没有微信则自动启动并注入。关闭窗口时自动卸载 Hook，微信保持运行。",
                 addr,
                 if running { "运行中" } else { "未启动" },
+                data.injecting.load(Ordering::Relaxed),
                 if wx.reachable { "已连接" } else { "未连接" },
                 login_text(&wx),
                 if wx.wxid.is_empty() { "—" } else { &wx.wxid },
                 wx.pid.map(|p| p.to_string()).unwrap_or_else(|| "—".to_string()),
-                data.injecting.load(Ordering::Relaxed),
             );
             (top, overview, data.log.clone())
         };
