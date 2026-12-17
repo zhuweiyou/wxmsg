@@ -399,14 +399,14 @@ impl App {
 
         let rc = Rc::new(RefCell::new(app));
         let weak = Rc::downgrade(&rc);
-        let handler = nwg::full_bind_event_handler(
-            &rc.borrow().window.handle,
-            move |event, _data, handle| {
-                if let Some(app) = weak.upgrade() {
-                    app.borrow_mut().on_event(event, handle);
+        let window_handle = rc.borrow().window.handle.clone();
+        let handler = nwg::full_bind_event_handler(&window_handle, move |event, _data, handle| {
+            if let Some(app) = weak.upgrade() {
+                if let Ok(mut app) = app.try_borrow_mut() {
+                    app.on_event(event, handle);
                 }
-            },
-        );
+            }
+        });
         std::mem::forget(handler); // 程序生命周期内有效
         rc
     }
