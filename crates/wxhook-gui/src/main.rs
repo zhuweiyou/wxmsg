@@ -1120,6 +1120,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let initial_json = serde_json::to_string(&initial)?.replace("</", "<\\/");
     let html = include_str!("ui/index.html")
         .replace("__BOOTSTRAP_CSS__", include_str!("ui/bootstrap.min.css"))
+        .replace("__VUE_JS__", include_str!("ui/vue.min.js"))
         .replace("__INITIAL_STATE__", &initial_json);
 
     let app_for_ipc = app.clone();

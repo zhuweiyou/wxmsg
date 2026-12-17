@@ -13,7 +13,8 @@ crates/wxhook        SDK 核心库
   src/wxhook.dll.json  go:embed 等价的内置默认补丁配置（include_str!）
 crates/wxhook-gui    桌面程序（wry WebView + HTML/CSS 界面）
   src/main.rs        窗口、事件循环、IPC 命令分发、注入编排
-  src/ui/index.html  界面
+  src/ui/index.html  界面：Bootstrap 5 CSS + Vue 2（页面内联 new Vue）
+  src/ui/vue.min.js  Vue 2.7.16（由 main.rs 用 include_str! 内嵌）
   assets/            图标资源
 data/config.toml      配置样例
 data/hooks/           wxhook.dll + wxhook.dll.json
@@ -28,6 +29,14 @@ cargo build --release --workspace
 ```
 
 仅 Windows 目标 `x86_64-pc-windows-msvc`。
+
+## GUI 前端
+
+- `index.html` 用 Bootstrap 5 CSS + Vue 2：页面内直接 `new Vue({ el: '#app', data, computed, methods })`，
+  模板用 `v-if` / `v-for` / `v-model` / `@click`，不直接操作 DOM。
+- `main.rs` 把 `__BOOTSTRAP_CSS__`、`__VUE_JS__`、`__INITIAL_STATE__` 三个占位符替换后交给 wry 加载。
+- 后端 → 前端：`window.onNative(state)`；前端 → 后端：`window.ipc.postMessage(JSON.stringify({cmd, ...}))`。
+  前端每 500ms 发 `sync` 拉状态。
 
 ## 运行时流程
 
