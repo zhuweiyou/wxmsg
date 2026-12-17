@@ -29,7 +29,7 @@ pub struct App {
     tab_service: nwg::Tab,
     tab_log: nwg::Tab,
 
-    top_status: nwg::Label,
+    status_bar: nwg::StatusBar,
     notice_label: nwg::Label,
     overview_text: nwg::Label,
     lbl_dll: nwg::Label,
@@ -121,22 +121,20 @@ impl App {
 
         label_builder()
             .parent(&app.window)
-            .position((16, 386))
+            .position((16, 360))
             .size((728, 22))
             .text("")
             .build(&mut app.notice_label)
             .expect("label");
-        label_builder()
+        nwg::StatusBar::builder()
             .parent(&app.window)
-            .position((16, 10))
-            .size((728, 22))
             .text("")
-            .build(&mut app.top_status)
-            .expect("label");
+            .build(&mut app.status_bar)
+            .expect("status bar");
 
         nwg::TabsContainer::builder()
             .parent(&app.window)
-            .position((12, 38))
+            .position((12, 12))
             .size((736, 338))
             .build(&mut app.tabs)
             .expect("tabs");
@@ -260,6 +258,7 @@ impl App {
             (&mut app.chk_revoke_msg_event, "revoke_msg_event", 200, 152),
         ] {
             nwg::CheckBox::builder()
+                .background_color(Some(WINDOW_BG))
                 .parent(&app.tab_inject)
                 .position((x, y))
                 .size((170, 24))
@@ -268,6 +267,7 @@ impl App {
                 .expect("checkbox");
         }
         nwg::CheckBox::builder()
+            .background_color(Some(WINDOW_BG))
             .parent(&app.tab_inject)
             .position((380, 152))
             .size((170, 24))
@@ -275,6 +275,7 @@ impl App {
             .build(&mut app.chk_hook_silk)
             .expect("checkbox");
         nwg::CheckBox::builder()
+            .background_color(Some(WINDOW_BG))
             .parent(&app.tab_inject)
             .position((560, 152))
             .size((170, 24))
@@ -323,48 +324,48 @@ impl App {
         label_builder()
             .parent(&app.tab_service)
             .position((20, 20))
-            .size((60, 22))
+            .size((60, 20))
             .text("host")
             .build(&mut app.lbl_host)
             .expect("label");
         nwg::TextInput::builder()
             .parent(&app.tab_service)
-            .position((20, 44))
-            .size((300, 26))
+            .position((84, 17))
+            .size((300, 24))
             .text(&cfg.host)
             .build(&mut app.host_input)
             .expect("host");
         label_builder()
             .parent(&app.tab_service)
-            .position((340, 20))
-            .size((60, 22))
+            .position((20, 52))
+            .size((60, 20))
             .text("port")
             .build(&mut app.lbl_port)
             .expect("label");
         nwg::TextInput::builder()
             .parent(&app.tab_service)
-            .position((340, 44))
-            .size((120, 26))
+            .position((84, 49))
+            .size((120, 24))
             .text(&cfg.port.to_string())
             .build(&mut app.port_input)
             .expect("port");
         label_builder()
             .parent(&app.tab_service)
-            .position((480, 20))
-            .size((60, 22))
+            .position((20, 84))
+            .size((60, 20))
             .text("token")
             .build(&mut app.lbl_token)
             .expect("label");
         nwg::TextInput::builder()
             .parent(&app.tab_service)
-            .position((470, 44))
-            .size((250, 26))
+            .position((84, 81))
+            .size((300, 24))
             .text(&cfg.token)
             .build(&mut app.token_input)
             .expect("token");
         nwg::Button::builder()
             .parent(&app.tab_service)
-            .position((20, 90))
+            .position((84, 118))
             .size((84, 26))
             .text("保存配置")
             .build(&mut app.btn_save_service)
@@ -733,7 +734,7 @@ impl App {
             );
             (top, overview, data.log.clone())
         };
-        self.top_status.set_text(&top);
+        self.status_bar.set_text(0, &top);
         self.overview_text.set_text(&overview);
         if self.log_box.text() != log_text {
             self.log_box.set_text(&log_text);
