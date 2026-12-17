@@ -7,22 +7,22 @@ Windows 微信 4.2.0.53 的 Hook 工具，提供桌面程序与 Rust SDK 两种�
 ```text
 crates/wxhook        SDK 核心库（配置、注入、回调服务）
 crates/wxhook-gui    桌面程序
-data/config.toml     配置样例
-data/hooks/          Hook DLL 与补丁配置
+bin/config.toml      配置样例
+bin/wxhook.dll       Hook DLL
 ```
 
 ## 构建
 
 ```powershell
-cargo build --release --workspace
+make build
 cargo test --workspace
 ```
 
-生成 `target/release/wxhook-gui.exe`；Hook DLL 等资源在 `data/hooks/`。
+`make build` 生成 `bin/wxhook.exe`；`bin/` 目录同时包含 `config.toml` 和 `wxhook.dll`，整个目录一起打包。
 
 ## 桌面程序
 
-运行 `wxhook-gui.exe`。配置读取顺序：`WXHOOK_CONFIG` → 当前目录 `data/config.toml` → exe 同级 `data/config.toml` → exe 同级 `config.toml`。
+运行 `bin\wxhook.exe`。配置读取顺序：`WXHOOK_CONFIG` → 当前目录 `bin\config.toml` → exe 同级 `config.toml`。
 
 启动后自动注入：微信已在运行则直接注入，不关闭、不重启微信；没有微信则自动启动并注入。
 关闭窗口时卸载 Hook，微信保持运行。界面提供注入参数、消息回调、消息列表与运行日志。
@@ -38,7 +38,7 @@ wxhook = { path = "crates/wxhook" }
 use std::path::Path;
 
 fn main() -> Result<(), String> {
-    let session = wxhook::Session::start(Path::new("data/config.toml"))?;
+    let session = wxhook::Session::start(Path::new("bin/config.toml"))?;
     println!("pid={}", session.pid);
     let service = session.service().expect("服务已启动");
     for line in service.take_events() {

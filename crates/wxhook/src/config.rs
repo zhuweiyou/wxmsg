@@ -135,54 +135,47 @@ impl AppConfig {
     }
 }
 
-/// 数据根目录：WXHOOK_HOME → 当前目录 data/ → exe 同级 data/ → exe 同级。
-pub fn data_root() -> PathBuf {
+/// 运行目录（bin 目录）：WXHOOK_HOME → 当前目录 bin/ → exe 同级。
+pub fn bin_root() -> PathBuf {
     if let Some(home) = std::env::var_os("WXHOOK_HOME") {
         return PathBuf::from(home);
     }
     if let Ok(cwd) = std::env::current_dir() {
-        let data = cwd.join("data");
-        if data.is_dir() {
-            return data;
+        let bin = cwd.join("bin");
+        if bin.is_dir() {
+            return bin;
         }
     }
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
-            let data = dir.join("data");
-            if data.is_dir() {
-                return data;
-            }
             return dir.to_path_buf();
         }
     }
     PathBuf::from(".")
 }
 
-/// 默认配置路径：WXHOOK_CONFIG → DataRoot/config.toml。
+/// 默认配置路径：WXHOOK_CONFIG → bin/config.toml。
 pub fn default_path() -> PathBuf {
     if let Some(path) = std::env::var_os("WXHOOK_CONFIG") {
         return PathBuf::from(path);
     }
-    data_root().join("config.toml")
+    bin_root().join("config.toml")
 }
 
-/// 把 [inject].dll 的相对文件名解析成实际路径。
+/// 把 [inject].dll 的相对文件名解析成实际路径（dll 和 config.toml 同在 bin 目录）。
 pub fn resolve_dll_path(config_path: &Path, dll: &str) -> PathBuf {
     let path = Path::new(dll);
     if path.is_absolute() {
         return path.to_path_buf();
     }
     let base = config_path.parent().unwrap_or(Path::new("."));
-    for candidate in [
-        base.join(dll),
-        base.join("hooks").join(dll),
-        base.join("data").join("hooks").join(dll),
-        data_root().join("hooks").join(dll),
-        data_root().join(dll),
-    ] {
-        if candidate.is_file() {
-            return candidate;
-        }
+    let candidate = base.join(dll);
+    if candidate.is_file() {
+        return candidate;
+    }
+    let candidate = bin_root().join(dll);
+    if candidate.is_file() {
+        return candidate;
     }
     base.join(dll)
 }

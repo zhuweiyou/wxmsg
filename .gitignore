@@ -1,9 +1,12 @@
 /target/
 
 # 本地运行数据与日志
-/data/webview2/
-/data/crash.log
+/bin/webview2/
+/bin/crash.log
 *.log
+
+# 编译输出
+/bin/wxhook.exe
 
 # 开发工具与系统文件
 .DS_Store

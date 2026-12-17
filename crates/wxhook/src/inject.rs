@@ -150,10 +150,8 @@ pub mod patch {
     /// 按 DLL 文件名找补丁配置。查找顺序：
     ///   1. 同目录 `<dll目录>/<dll文件名>.json`
     ///   2. `<exe目录>/patches/<dll文件名>.json`
-    ///   3. `<exe目录>/data/patches/<dll文件名>.json`
-    ///   4. `$WXHOOK_HOME/patches/<dll文件名>.json`
-    /// - 找到：实时读文件解析（每次注入重新读，改 json 立即生效）
-    /// - 没找到或解析失败：返回 None，跳过授权补丁
+    ///   3. `$WXHOOK_HOME/patches/<dll文件名>.json`
+    /// 找不到时用 `include_str!` 内置的默认配置。
     pub fn load_patch_def(dll_path: &str) -> Option<(PatchDef, String)> {
         let dll = Path::new(dll_path);
         let name = dll.file_name()?.to_string_lossy().to_string();
@@ -165,11 +163,6 @@ pub mod patch {
         if let Ok(exe) = std::env::current_exe() {
             if let Some(dir) = exe.parent() {
                 candidates.push(dir.join("patches").join(format!("{name}.json")));
-                candidates.push(
-                    dir.join("data")
-                        .join("patches")
-                        .join(format!("{name}.json")),
-                );
             }
         }
         if let Some(home) = std::env::var_os("WXHOOK_HOME") {

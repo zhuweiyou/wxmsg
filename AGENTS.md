@@ -16,8 +16,9 @@ crates/wxhook-gui    桌面程序（wry WebView + HTML/CSS 界面）
   src/ui/index.html  界面：Bootstrap 5 CSS + Vue 2（页面内联 new Vue）
   src/ui/vue.min.js  Vue 2.7.16（由 main.rs 用 include_str! 内嵌）
   assets/            图标资源
-data/config.toml      配置样例
-data/hooks/           wxhook.dll + wxhook.dll.json
+bin/config.toml       配置样例
+bin/wxhook.dll        Hook DLL
+bin/wxhook.exe        编译产物（make build / release 包）
 ```
 
 ## 构建与检查
@@ -26,6 +27,7 @@ data/hooks/           wxhook.dll + wxhook.dll.json
 cargo check --workspace --all-targets
 cargo test --workspace
 cargo build --release --workspace
+make build            # 构建并把 target/release/wxhook.exe 复制到 bin/wxhook.exe
 ```
 
 仅 Windows 目标 `x86_64-pc-windows-msvc`。
@@ -64,7 +66,7 @@ cargo build --release --workspace
 ## 补丁配置（crates/wxhook/src/wxhook.dll.json）
 
 - 用 `include_str!("wxhook.dll.json")` 编进二进制；外置查找顺序：dll 同目录 `<dll名>.json` →
-  exe 目录/patches → exe 目录/data/patches → `$WXHOOK_HOME/patches`；找不到用内嵌。
+  exe 目录/patches → `$WXHOOK_HOME/patches`；找不到用内嵌。
 - `PatchDef`: `module_match { name_contains, path_contains, min_size, max_size }`；
   `patches[] { name, rva, expect, write }`。
 - 当前值：`name_contains: "wxhook"`，min_size 16777216，max_size 67108864；仅
@@ -75,8 +77,8 @@ cargo build --release --workspace
 
 - `AppConfig`: `host`（默认 127.0.0.1）、`port`（9999）、`token`、`callbacks`、`inject`。
   `InjectConfig.port` 默认 8888。`CallbackConfig.enabled` 默认 true。
-- `config::data_root` / `default_path` / `resolve_dll_path` 负责路径：`WXHOOK_HOME`、当前目录
-  `data/`、exe 同级 `data/`。`default_config_path` 优先 `WXHOOK_CONFIG`。
+- `config::bin_root` / `default_path` / `resolve_dll_path` 负责路径：`WXHOOK_HOME`、当前目录
+  `bin/`、exe 同级。`default_config_path` 优先 `WXHOOK_CONFIG`。
 - `backend::HttpServer::start(cfg.to_http_config())`：`GET /health`、`POST /wxhook/callback`（兼容
   `/callback`）；收到 recvMsg 走 `to_message_record` / `render_message_log`，其他事件 `render_event_log`。
 - 消息回调：`build_callback_url` = 本机 `http://{host}:{port}/wxhook/callback` + 启用 `[[callbacks]]`

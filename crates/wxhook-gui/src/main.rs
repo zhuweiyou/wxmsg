@@ -1010,26 +1010,26 @@ fn load_window_icon() -> Option<tao::window::Icon> {
     tao::window::Icon::from_rgba(rgba, info.width, info.height).ok()
 }
 
-/// 数据根目录（构建目录之外，cargo clean 不会清掉）。
+/// 运行目录 bin（构建目录之外，cargo clean 不会清掉）。
 ///
 /// 查找顺序：
 ///   1. `WXHOOK_HOME` 环境变量（最高优先级，可指到任意位置）
-///   2. 当前目录 `data\`（存在则用）
-///   3. exe 同级 `data\`（存在则用）
+///   2. 当前目录 `bin\`（存在则用）
+///   3. exe 同级 `bin\`（存在则用）
 ///   4. exe 同级
-pub(crate) fn data_root() -> PathBuf {
+pub(crate) fn bin_dir() -> PathBuf {
     if let Some(home) = std::env::var_os("WXHOOK_HOME") {
         return PathBuf::from(home);
     }
     if let Ok(cwd) = std::env::current_dir() {
-        let data = cwd.join("data");
+        let data = cwd.join("bin");
         if data.is_dir() {
             return data;
         }
     }
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
-            let data = dir.join("data");
+            let data = dir.join("bin");
             if data.exists() {
                 return data;
             }
@@ -1041,19 +1041,19 @@ pub(crate) fn data_root() -> PathBuf {
 
 /// hooks 目录（dll + 配套 json 同放这里）
 fn hooks_dir() -> PathBuf {
-    data_root().join("hooks")
+    bin_dir()
 }
 
 /// patches 目录（备选补丁配置位置）
 fn patches_dir() -> PathBuf {
-    data_root().join("patches")
+    bin_dir()
 }
 
 fn default_config_path() -> PathBuf {
     if let Some(path) = std::env::var_os("WXHOOK_CONFIG") {
         return PathBuf::from(path);
     }
-    data_root().join(CONFIG_FILE)
+    bin_dir().join(CONFIG_FILE)
 }
 
 /// 安装 panic 兜底：任何线程 panic 都把信息与回溯追加到数据目录 crash.log。
@@ -1082,7 +1082,7 @@ fn install_panic_hook() {
                 .map(|d| d.as_secs())
                 .unwrap_or(0),
         );
-        let path = data_root().join("crash.log");
+        let path = bin_dir().join("crash.log");
         use std::io::Write as _;
         if let Ok(mut file) = std::fs::OpenOptions::new()
             .create(true)
@@ -1126,7 +1126,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let app_for_ipc = app.clone();
     let slot_for_ipc = slot.clone();
     // WebView2 用户数据放到数据目录，避免在 exe 旁生成 <exe名>.exe.WebView2
-    let webview_data = data_root().join("webview2");
+    let webview_data = bin_dir().join("webview2");
     let _ = std::fs::create_dir_all(&webview_data);
     let web_context = wry::WebContext::new(Some(webview_data));
     let mut web_context = web_context;
