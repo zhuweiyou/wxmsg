@@ -11,11 +11,11 @@ crates/wxhook        SDK 核心库
   src/backend.rs     本机 HTTP 回调服务、消息表、事件日志
   src/session.rs     SDK 入口：Session::start / shutdown
   src/wxhook.dll.json  go:embed 等价的内置默认补丁配置（include_str!）
-crates/wxhook-gui    桌面程序（wry WebView + HTML/CSS 界面）
-  src/main.rs        窗口、事件循环、IPC 命令分发、注入编排
-  src/ui/index.html  界面：Bootstrap 5 CSS + Vue 2（页面内联 new Vue）
-  src/ui/vue.min.js  Vue 2.7.16（由 main.rs 用 include_str! 内嵌）
-  assets/            图标资源
+crates/wxhook-gui    桌面程序（native-windows-gui 原生 Win32 控件）
+  src/main.rs        入口：nwg 初始化、App::new、start_heartbeat、start_server、事件循环
+  src/app.rs         App 结构体、横向 Tab 控件与事件处理
+  src/state.rs       共享状态 Data、日志、getLoginStatus 心跳探测
+  assets/wxhook.ico  窗口图标（winresource 嵌入）
 bin/config.toml       配置样例
 bin/wxhook.dll        Hook DLL
 bin/wxhook.exe        编译产物（make build / release 包）
@@ -32,22 +32,23 @@ make build            # 构建并把 target/release/wxhook.exe 复制到 bin/wxh
 
 仅 Windows 目标 `x86_64-pc-windows-msvc`。
 
-## GUI 前端
+## GUI（native-windows-gui）
 
-- `index.html` 用 Bootstrap 5 CSS + Vue 2：页面内直接 `new Vue({ el: '#app', data, computed, methods })`，
-  模板用 `v-if` / `v-for` / `v-model` / `@click`，不直接操作 DOM。
-- `main.rs` 把 `__BOOTSTRAP_CSS__`、`__VUE_JS__`、`__INITIAL_STATE__` 三个占位符替换后交给 wry 加载。
-- 后端 → 前端：`window.onNative(state)`；前端 → 后端：`window.ipc.postMessage(JSON.stringify({cmd, ...}))`。
-  前端每 500ms 发 `sync` 拉状态。
+- 原生 Win32 控件：`nwg::Window` + `nwg::TabsContainer`（横向 6 个 `nwg::Tab`：概览、消息、注入参数、
+  消息回调、服务配置、运行日志）+ `nwg::Button` / `nwg::TextInput` / `nwg::CheckBox` /
+  `nwg::ListView` / `nwg::TextBox` / `nwg::Timer`。不使用内嵌网页。
+- `App`（`Rc<RefCell<App>>`）保存所有控件；`nwg::full_bind_event_handler` 的 `on_event` 处理
+  `OnButtonClick` / `OnTimerTick` / `OnWindowClose`。`nwg::Timer` 每 500ms 调 `tick()` 刷新状态。
+- 运行时状态 `Data` 放 `Arc<Mutex<Data>>`，由 `do_inject` 的后台线程与心跳线程共享。
 
 ## 运行时流程
 
-- GUI 的 `WebApp::new` 启动后调用 `inject_wxhook()` 自动注入（不再等待手动点击）。
-- `inject_wxhook` 在后台线程：有 Weixin 进程时用 `inject::main_weixin_pid()` 找主进程（父进程不是
+- `main()` 在 `App::new()` 后只调用 `start_server()`；启动不自动注入，由用户点击「注入」按钮触发 `do_inject()`。
+- `do_inject` 在后台线程：有 Weixin 进程时用 `inject::main_weixin_pid()` 找主进程（父进程不是
   Weixin.exe 的那个），调 `inject::attach(pid, &params)` 原地附加注入，不结束、不重启微信；
   没有微信时调 `inject::run_inject(&params)` 挂起创建并注入。
-- `kill_weixin`（界面「卸载」按钮）调 `inject::detach(pid, module_base)`：远程 `FreeLibrary` 卸载，
-  不结束微信。`WebApp::drop` 也会做一次 detach。失败只记日志，不 `TerminateProcess`。
+- `do_unload`（界面「卸载」按钮）与 `shutdown`（`OnWindowClose`）调 `inject::detach(pid, module_base)`：
+  远程 `FreeLibrary` 卸载，不结束微信。失败只记日志，不 `TerminateProcess`。
 - 心跳线程 `spawn_heartbeat` 每 1 秒 POST `http://127.0.0.1:{inject.port}/wechat/httpapi`
   `{"type":"getLoginStatus","data":{}}`，超时 500ms。
 

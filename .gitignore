@@ -1,7 +1,6 @@
 /target/
 
 # 本地运行数据与日志
-/bin/webview2/
 /bin/crash.log
 *.log
 
