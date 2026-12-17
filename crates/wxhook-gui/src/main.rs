@@ -10,7 +10,13 @@ use native_windows_gui as nwg;
 
 fn main() {
     nwg::init().expect("Failed to init Native Windows GUI");
-    let _ = nwg::Font::set_global_family("Microsoft YaHei UI");
+    let mut font = nwg::Font::default();
+    nwg::Font::builder()
+        .family("Microsoft YaHei UI")
+        .size(15)
+        .build(&mut font)
+        .expect("font");
+    let _ = nwg::Font::set_global_default(Some(font));
 
     let app = app::App::new();
     app.borrow().start_heartbeat();

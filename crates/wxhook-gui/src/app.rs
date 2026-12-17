@@ -12,6 +12,12 @@ use wxhook::inject;
 
 use crate::state::*;
 
+const WINDOW_BG: [u8; 3] = [255, 255, 255];
+
+fn label_builder<'a>() -> nwg::LabelBuilder<'a> {
+    nwg::Label::builder().background_color(Some(WINDOW_BG))
+}
+
 #[derive(Default)]
 pub struct App {
     window: nwg::Window,
@@ -113,14 +119,14 @@ impl App {
             .build(&mut app.window)
             .expect("build window");
 
-        nwg::Label::builder()
+        label_builder()
             .parent(&app.window)
             .position((16, 12))
             .size((80, 24))
-            .text("wxhook")
+            .text("")
             .build(&mut app.notice_label)
             .expect("label");
-        nwg::Label::builder()
+        label_builder()
             .parent(&app.window)
             .position((16, 38))
             .size((1080, 22))
@@ -150,7 +156,7 @@ impl App {
         }
 
         // ---------------- 概览 ----------------
-        nwg::Label::builder()
+        label_builder()
             .parent(&app.tab_overview)
             .position((20, 20))
             .size((1020, 150))
@@ -198,7 +204,7 @@ impl App {
         app.messages_view.set_column_width(5, 490);
 
         // ---------------- 注入参数 ----------------
-        nwg::Label::builder()
+        label_builder()
             .parent(&app.tab_inject)
             .position((20, 20))
             .size((120, 22))
@@ -212,7 +218,7 @@ impl App {
             .text(&cfg.inject.dll)
             .build(&mut app.inject_dll)
             .expect("inject_dll");
-        nwg::Label::builder()
+        label_builder()
             .parent(&app.tab_inject)
             .position((20, 80))
             .size((160, 22))
@@ -226,7 +232,7 @@ impl App {
             .text(&cfg.inject.weixin_path)
             .build(&mut app.inject_weixin)
             .expect("inject_weixin");
-        nwg::Label::builder()
+        label_builder()
             .parent(&app.tab_inject)
             .position((800, 80))
             .size((120, 22))
@@ -287,7 +293,7 @@ impl App {
             .expect("button");
 
         // ---------------- 消息回调 ----------------
-        nwg::Label::builder()
+        label_builder()
             .parent(&app.tab_callbacks)
             .position((20, 16))
             .size((1000, 22))
@@ -310,7 +316,7 @@ impl App {
             .expect("button");
 
         // ---------------- 服务配置 ----------------
-        nwg::Label::builder()
+        label_builder()
             .parent(&app.tab_service)
             .position((20, 20))
             .size((60, 22))
@@ -324,7 +330,7 @@ impl App {
             .text(&cfg.host)
             .build(&mut app.host_input)
             .expect("host");
-        nwg::Label::builder()
+        label_builder()
             .parent(&app.tab_service)
             .position((340, 20))
             .size((60, 22))
@@ -338,7 +344,7 @@ impl App {
             .text(&cfg.port.to_string())
             .build(&mut app.port_input)
             .expect("port");
-        nwg::Label::builder()
+        label_builder()
             .parent(&app.tab_service)
             .position((480, 20))
             .size((60, 22))
@@ -535,7 +541,6 @@ impl App {
             .server
             .is_some()
         {
-            self.set_notice("服务已在运行");
             return;
         }
         let cfg = self
@@ -547,7 +552,6 @@ impl App {
         match backend::HttpServer::start(cfg.to_http_config()) {
             Ok(server) => {
                 let service = server.service();
-                let addr = server.addr();
                 self.data.lock().unwrap_or_else(|e| e.into_inner()).service = Some(service);
                 self.data.lock().unwrap_or_else(|e| e.into_inner()).server = Some(server);
                 self.data
@@ -555,7 +559,6 @@ impl App {
                     .unwrap_or_else(|e| e.into_inner())
                     .probe_port
                     .store(cfg.inject.port as usize, Ordering::Relaxed);
-                self.set_notice(&format!("服务已启动: {addr}"));
             }
             Err(error) => self.set_notice(&format!("HTTP 启动失败: {error}")),
         }
@@ -567,10 +570,8 @@ impl App {
             let _ = server.stop();
             data.service = None;
             drop(data);
-            self.set_notice("服务已停止");
         } else {
             drop(data);
-            self.set_notice("服务未运行");
         }
     }
 
@@ -717,7 +718,7 @@ impl App {
                 cb_count,
             );
             let overview = format!(
-                "服务地址: {}\n服务状态: {}\nHook 状态: {}\n登录状态: {}\nwxid: {}\n微信 PID: {}\n注入中: {}\n\n启动时自动注入：已有微信原地附加，不重启微信；关闭窗口时卸载 Hook，微信保持运行。",
+                "服务地址: {}\n服务状态: {}\nHook 状态: {}\n登录状态: {}\nwxid: {}\n微信 PID: {}\n注入中: {}\n\n点击「注入」按钮：已有微信原地附加，不重启微信；没有微信则自动启动并注入。关闭窗口时自动卸载 Hook，微信保持运行。",
                 addr,
                 if running { "运行中" } else { "未启动" },
                 if wx.reachable { "已连接" } else { "未连接" },
