@@ -10,9 +10,12 @@ path = "src/main.rs"
 [dependencies]
 wxhook = { path = "../wxhook" }
 serde_json = "1"
+time = { version = "0.3.55", features = ["formatting", "local-offset"] }
 winapi = { version = "0.3", features = ["winuser", "wingdi"] }
 native-windows-gui = { version = "1.0.13", default-features = false, features = [
     "list-view",
+    "clipboard",
+    "menu",
     "message-window",
     "status-bar",
     "tabs",

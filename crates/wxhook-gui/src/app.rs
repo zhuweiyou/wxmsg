@@ -47,6 +47,10 @@ pub struct App {
     btn_clear_messages: nwg::Button,
 
     messages_view: nwg::ListView,
+    messages_menu: nwg::Menu,
+    messages_menu_copy: nwg::MenuItem,
+    message_menu_row: Option<usize>,
+    message_rows: Vec<backend::MessageRecord>,
 
     inject_dll: nwg::TextInput,
     inject_weixin: nwg::TextInput,
@@ -200,6 +204,16 @@ impl App {
         app.messages_view.set_column_width(3, 70);
         app.messages_view.set_column_width(4, 50);
         app.messages_view.set_column_width(5, 310);
+        nwg::Menu::builder()
+            .popup(true)
+            .parent(&app.window)
+            .build(&mut app.messages_menu)
+            .expect("messages menu");
+        nwg::MenuItem::builder()
+            .text("复制文本")
+            .parent(&app.messages_menu)
+            .build(&mut app.messages_menu_copy)
+            .expect("messages menu copy");
 
         // ---------------- 注入参数 ----------------
         label_builder()
@@ -413,10 +427,10 @@ impl App {
         let rc = Rc::new(RefCell::new(app));
         let weak = Rc::downgrade(&rc);
         let window_handle = rc.borrow().window.handle.clone();
-        let handler = nwg::full_bind_event_handler(&window_handle, move |event, _data, handle| {
+        let handler = nwg::full_bind_event_handler(&window_handle, move |event, data, handle| {
             if let Some(app) = weak.upgrade() {
                 if let Ok(mut app) = app.try_borrow_mut() {
-                    app.on_event(event, handle);
+                    app.on_event(event, data, handle);
                 }
             }
         });
@@ -424,7 +438,7 @@ impl App {
         rc
     }
 
-    fn on_event(&mut self, event: nwg::Event, handle: nwg::ControlHandle) {
+    fn on_event(&mut self, event: nwg::Event, data: nwg::EventData, handle: nwg::ControlHandle) {
         match event {
             nwg::Event::OnButtonClick => {
                 if handle == self.btn_start.handle {
@@ -464,6 +478,24 @@ impl App {
                 }
             }
             nwg::Event::OnTimerTick => self.tick(),
+            nwg::Event::OnListViewRightClick => {
+                if handle == self.messages_view.handle {
+                    let row = match data {
+                        nwg::EventData::OnListViewItemIndex { row_index, .. }
+                            if row_index != usize::MAX =>
+                        {
+                            Some(row_index)
+                        }
+                        _ => None,
+                    };
+                    self.show_message_menu(row);
+                }
+            }
+            nwg::Event::OnMenuItemSelected => {
+                if handle == self.messages_menu_copy.handle {
+                    self.copy_message_text();
+                }
+            }
             nwg::Event::OnWindowClose => {
                 self.shutdown();
                 nwg::stop_thread_dispatch();
@@ -751,8 +783,11 @@ impl App {
                 .unwrap_or_default()
         };
         self.messages_view.clear();
-        for m in messages.iter().rev() {
-            let time = m.timestamp.to_string();
+        let mut message_rows = messages;
+        message_rows.reverse();
+        self.message_rows = message_rows;
+        for m in self.message_rows.iter() {
+            let time = format_time(m.timestamp);
             let event = m.event_label.as_str();
             let from = m.from.as_str();
             let sender = if m.sender.is_empty() {
@@ -766,6 +801,29 @@ impl App {
             let row = [time.as_str(), event, from, sender, kind, content];
             self.messages_view.insert_items_row(None, &row);
         }
+    }
+
+    fn show_message_menu(&mut self, row: Option<usize>) {
+        self.message_menu_row = row.filter(|&i| i < self.message_rows.len());
+        self.messages_menu_copy
+            .set_enabled(self.message_menu_row.is_some());
+        let mut point = winapi::shared::windef::POINT { x: 0, y: 0 };
+        unsafe {
+            winapi::um::winuser::GetCursorPos(&mut point);
+        }
+        self.messages_menu.popup(point.x, point.y);
+    }
+
+    fn copy_message_text(&mut self) {
+        let Some(index) = self.message_menu_row else {
+            return;
+        };
+        let Some(record) = self.message_rows.get(index) else {
+            return;
+        };
+        let text = record.content.clone();
+        nwg::Clipboard::set_data_text(&self.window, &text);
+        self.set_notice("已复制消息文本");
     }
 
     pub fn start_heartbeat(&self) {

@@ -150,6 +150,28 @@ pub fn msg_type_label(t: i32) -> &'static str {
     }
 }
 
+pub fn format_time(timestamp_ms: u64) -> String {
+    if timestamp_ms == 0 {
+        return "—".to_string();
+    }
+    let Ok(utc) = time::OffsetDateTime::from_unix_timestamp((timestamp_ms / 1000) as i64) else {
+        return timestamp_ms.to_string();
+    };
+    let local = match time::UtcOffset::current_local_offset() {
+        Ok(offset) => utc.to_offset(offset),
+        Err(_) => utc,
+    };
+    format!(
+        "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
+        local.year(),
+        u8::from(local.month()),
+        local.day(),
+        local.hour(),
+        local.minute(),
+        local.second()
+    )
+}
+
 /// 对 Hook HTTP 端口做一次 getLoginStatus 探测（500ms 超时）。
 pub fn query_login_status(port: u16) -> Option<(i32, String, Option<u32>)> {
     let addr = format!("127.0.0.1:{port}");
@@ -203,6 +225,10 @@ pub fn spawn_heartbeat(
             if injecting.load(Ordering::Relaxed) {
                 continue;
             }
+            let preserved_module_base = status
+                .lock()
+                .map(|guard| guard.module_base)
+                .unwrap_or(last.module_base);
             let next = match query_login_status(port) {
                 Some((login_status, wxid, pid)) => WxStatus {
                     reachable: true,
@@ -210,12 +236,12 @@ pub fn spawn_heartbeat(
                     login_status,
                     wxid,
                     pid: pid.or(last.pid),
-                    module_base: last.module_base,
+                    module_base: preserved_module_base,
                 },
                 None => WxStatus {
                     reachable: false,
                     pid: last.pid,
-                    module_base: last.module_base,
+                    module_base: preserved_module_base,
                     ..WxStatus::default()
                 },
             };
