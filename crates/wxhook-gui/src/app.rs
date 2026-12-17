@@ -403,10 +403,12 @@ impl App {
         nwg::Timer::builder()
             .parent(&app.window)
             .interval(500)
+            .stopped(false)
             .build(&mut app.timer)
             .expect("timer");
 
         app.tabs.set_selected_tab(0);
+        app.tick();
 
         let rc = Rc::new(RefCell::new(app));
         let weak = Rc::downgrade(&rc);
