@@ -163,17 +163,17 @@ impl App {
             .text("")
             .build(&mut app.overview_text)
             .expect("label");
-        for (btn, text, x) in [
-            (&mut app.btn_start, "启动服务", 20),
-            (&mut app.btn_stop, "停止服务", 140),
-            (&mut app.btn_inject, "注入", 260),
-            (&mut app.btn_unload, "卸载", 380),
-            (&mut app.btn_clear_messages, "清空消息", 500),
+        for (btn, text, x, w) in [
+            (&mut app.btn_start, "启动服务", 20, 84),
+            (&mut app.btn_stop, "停止服务", 110, 84),
+            (&mut app.btn_inject, "注入", 200, 52),
+            (&mut app.btn_unload, "卸载", 258, 52),
+            (&mut app.btn_clear_messages, "清空消息", 316, 84),
         ] {
             nwg::Button::builder()
                 .parent(&app.tab_overview)
                 .position((x, 190))
-                .size((110, 32))
+                .size((w, 26))
                 .text(text)
                 .build(btn)
                 .expect("button");
@@ -280,14 +280,14 @@ impl App {
         nwg::Button::builder()
             .parent(&app.tab_inject)
             .position((20, 230))
-            .size((110, 32))
+            .size((84, 26))
             .text("保存配置")
             .build(&mut app.btn_save_inject)
             .expect("button");
         nwg::Button::builder()
             .parent(&app.tab_inject)
             .position((140, 230))
-            .size((140, 32))
+            .size((100, 26))
             .text("保存并注入")
             .build(&mut app.btn_save_inject_and_inject)
             .expect("button");
@@ -310,7 +310,7 @@ impl App {
         nwg::Button::builder()
             .parent(&app.tab_callbacks)
             .position((20, 540))
-            .size((110, 32))
+            .size((84, 26))
             .text("保存配置")
             .build(&mut app.btn_save_callbacks)
             .expect("button");
@@ -361,7 +361,7 @@ impl App {
         nwg::Button::builder()
             .parent(&app.tab_service)
             .position((20, 90))
-            .size((110, 32))
+            .size((84, 26))
             .text("保存配置")
             .build(&mut app.btn_save_service)
             .expect("button");
@@ -378,7 +378,7 @@ impl App {
         nwg::Button::builder()
             .parent(&app.tab_log)
             .position((12, 560))
-            .size((110, 32))
+            .size((84, 26))
             .text("清空日志")
             .build(&mut app.btn_clear_log)
             .expect("button");

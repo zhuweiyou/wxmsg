@@ -400,6 +400,7 @@ version = "0.1.0"
 dependencies = [
  "native-windows-gui",
  "serde_json",
+ "winapi",
  "winresource",
  "wxhook",
 ]
