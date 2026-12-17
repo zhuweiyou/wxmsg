@@ -1,14 +1,16 @@
 /target/
 
-# 本地配置与日志
-config.toml
-wxmsg-http.json
+# 本地运行数据与日志
+/data/webview2/
+/data/crash.log
 *.log
 
 # 开发工具与系统文件
 .DS_Store
 .idea/
 .vscode/
+*.swp
 
-# Frida 抓包产物
-/tools/frida/captures/
+# 打包产物
+/dist/
+/package/

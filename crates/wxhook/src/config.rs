@@ -4,11 +4,11 @@
 
 use std::fs;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-/// 一个插件回调地址。
+/// 一个回调地址。
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct CallbackConfig {
     pub url: String,
@@ -27,7 +27,46 @@ pub struct AppConfig {
     pub port: u16,
     pub token: String,
     pub callbacks: Vec<CallbackConfig>,
-    pub auto_inject: bool,
+    /// 注入参数（wxhook）
+    pub inject: InjectConfig,
+}
+
+/// 注入参数（对应「注入参数」面板）
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct InjectConfig {
+    /// Hook DLL 文件名（相对 hooks\ 目录）
+    pub dll: String,
+    /// 微信 exe 路径
+    pub weixin_path: String,
+    /// Hook HTTP 端口（必填）
+    pub port: u16,
+    pub decrypt_img: bool,
+    pub auto_login: bool,
+    pub resend: bool,
+    pub http_mode: bool,
+    pub group_member_event: bool,
+    pub revoke_msg_event: bool,
+    pub hook_silk: bool,
+    pub handle_quoted_msg: bool,
+}
+
+impl Default for InjectConfig {
+    fn default() -> Self {
+        Self {
+            dll: String::new(),
+            weixin_path: String::new(),
+            port: 8888,
+            decrypt_img: false,
+            auto_login: false,
+            resend: false,
+            http_mode: false,
+            group_member_event: false,
+            revoke_msg_event: false,
+            hook_silk: false,
+            handle_quoted_msg: false,
+        }
+    }
 }
 
 impl Default for AppConfig {
@@ -37,7 +76,7 @@ impl Default for AppConfig {
             port: 9999,
             token: String::new(),
             callbacks: Vec::new(),
-            auto_inject: false,
+            inject: InjectConfig::default(),
         }
     }
 }
@@ -80,7 +119,7 @@ impl AppConfig {
         (!token.is_empty()).then(|| token.to_string())
     }
 
-    /// 转换为 wxmsg-http 的运行参数，不在这里做文件 I/O。
+    /// 转换为 wxhook-http 的运行参数，不在这里做文件 I/O。
     pub fn to_http_config(&self) -> crate::backend::Config {
         let host = if self.host.trim().is_empty() {
             "127.0.0.1".to_string()
@@ -96,6 +135,58 @@ impl AppConfig {
     }
 }
 
+/// 数据根目录：WXHOOK_HOME → 当前目录 data/ → exe 同级 data/ → exe 同级。
+pub fn data_root() -> PathBuf {
+    if let Some(home) = std::env::var_os("WXHOOK_HOME") {
+        return PathBuf::from(home);
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        let data = cwd.join("data");
+        if data.is_dir() {
+            return data;
+        }
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let data = dir.join("data");
+            if data.is_dir() {
+                return data;
+            }
+            return dir.to_path_buf();
+        }
+    }
+    PathBuf::from(".")
+}
+
+/// 默认配置路径：WXHOOK_CONFIG → DataRoot/config.toml。
+pub fn default_path() -> PathBuf {
+    if let Some(path) = std::env::var_os("WXHOOK_CONFIG") {
+        return PathBuf::from(path);
+    }
+    data_root().join("config.toml")
+}
+
+/// 把 [inject].dll 的相对文件名解析成实际路径。
+pub fn resolve_dll_path(config_path: &Path, dll: &str) -> PathBuf {
+    let path = Path::new(dll);
+    if path.is_absolute() {
+        return path.to_path_buf();
+    }
+    let base = config_path.parent().unwrap_or(Path::new("."));
+    for candidate in [
+        base.join(dll),
+        base.join("hooks").join(dll),
+        base.join("data").join("hooks").join(dll),
+        data_root().join("hooks").join(dll),
+        data_root().join(dll),
+    ] {
+        if candidate.is_file() {
+            return candidate;
+        }
+    }
+    base.join(dll)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -107,13 +198,13 @@ mod tests {
         assert_eq!(config.port, 9999);
         assert!(config.token.is_empty());
         assert!(config.callbacks.is_empty());
-        assert!(!config.auto_inject);
+        assert_eq!(config.inject.port, 8888);
     }
 
     #[test]
     fn missing_file_uses_defaults() {
         let path = std::env::temp_dir().join(format!(
-            "wxmsg-gui-missing-{}-{}.json",
+            "wxhook-missing-{}-{}.json",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -127,7 +218,7 @@ mod tests {
     #[test]
     fn config_roundtrip_persists_callbacks() {
         let path = std::env::temp_dir().join(format!(
-            "wxmsg-gui-roundtrip-{}-{}.json",
+            "wxhook-roundtrip-{}-{}.json",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -148,7 +239,7 @@ mod tests {
                     enabled: false,
                 },
             ],
-            auto_inject: true,
+            inject: InjectConfig::default(),
         };
         config.save(&path).expect("配置应写入成功");
         let loaded = AppConfig::load(&path).expect("配置应读取成功");

@@ -1,8 +1,0 @@
-[package]
-name = "wxmsg-proto"
-version.workspace = true
-edition.workspace = true
-
-[lib]
-name = "wxmsg_proto"
-path = "src/lib.rs"

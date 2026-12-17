@@ -1,0 +1,26 @@
+# wxhook 配置
+# 本机回调接收服务（wxhook 的 callBackUrl 会指向 http://{host}:{port}/wxhook/callback）
+host = "127.0.0.1"
+port = 9999
+token = ""
+
+# 额外回调地址：会一并写进 wxhook 的 callBackUrl（英文逗号分隔）
+# 没有就留空；enabled 默认 true。
+[[callbacks]]
+url = "http://127.0.0.1:8080/msg"
+enabled = false
+
+[inject]
+# Hook DLL（相对路径按 config.toml 所在目录解析）
+dll = "wxhook.dll"
+weixin_path = 'C:\Program Files\Tencent\Weixin\Weixin.exe'
+# wxhook 的 HTTP API 端口（1024~65535，必填）
+port = 8888
+decrypt_img = false
+auto_login = false
+resend = false
+http_mode = false
+group_member_event = false
+revoke_msg_event = false
+hook_silk = false
+handle_quoted_msg = false

@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>wxmsg</title>
+  <title>wxhook</title>
   <style>__BOOTSTRAP_CSS__</style>
 
   <style>
@@ -525,6 +525,14 @@
       letter-spacing: 1px;
       line-height: 1.9;
     }
+    /* 表格滚动区内的空态：水平+垂直居中 */
+    .table-scroll > .empty {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 240px;
+    }
     .empty-icon {
       font-size: 26px; opacity: .35;
       margin-bottom: 10px; line-height: 1;
@@ -558,6 +566,9 @@
       text-align: left;
       white-space: nowrap;
     }
+    /* 居中列：给需要居中的 th/td 打 .col-c（含内部 .truncate） */
+    table.grid .col-c,
+    table.grid .col-c .truncate { text-align: center; }
     table.grid tbody td {
       padding: 0 10px;
       height: 46px;
@@ -802,6 +813,47 @@
       display: flex; flex-direction: column;
     }
     .row-gap { display: flex; gap: 10px; flex-wrap: wrap; }
+
+    /* ==================== 弹窗 ==================== */
+    .wx-modal-mask {
+      position: fixed; inset: 0; z-index: 60;
+      background: rgba(17, 17, 20, .38);
+      display: flex; align-items: center; justify-content: center;
+      padding: 24px;
+    }
+    .wx-modal {
+      width: 440px; max-width: 100%; max-height: 80vh;
+      background: #fff; border-radius: 14px;
+      box-shadow: 0 24px 64px rgba(17,17,20,.28);
+      display: flex; flex-direction: column; overflow: hidden;
+    }
+    .wx-modal-head {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 16px 20px; border-bottom: 1px solid var(--line-soft);
+    }
+    .wx-modal-title { font-size: 14px; font-weight: 600; }
+    .wx-modal-close {
+      border: 0; background: transparent; cursor: pointer;
+      font-size: 18px; line-height: 1; color: var(--muted); padding: 2px 6px;
+    }
+    .wx-modal-close:hover { color: var(--font); }
+    .wx-modal-body { padding: 16px 20px; overflow: auto; }
+    .wx-modal-foot {
+      display: flex; justify-content: flex-end; gap: 10px;
+      padding: 14px 20px; border-top: 1px solid var(--line-soft);
+    }
+    .wl-item {
+      display: flex; align-items: center; gap: 8px;
+      padding: 6px 10px; margin-bottom: 6px;
+      background: var(--bg-input); border-radius: 8px;
+      font-size: 12.5px; font-family: ui-monospace, Consolas, monospace;
+    }
+    .wl-item span { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .wl-del {
+      border: 0; background: transparent; cursor: pointer;
+      color: var(--bad); font-size: 16px; line-height: 1; padding: 0 4px;
+    }
+    .wl-add { display: flex; gap: 8px; margin-top: 10px; }
   </style>
 </head>
 <body>
@@ -811,8 +863,8 @@
         <img width="30" height="30" src="data:image/png;base64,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" alt="" width="30" height="30">
       </div>
       <div>
-        <div class="brand-name">wxmsg</div>
-        <div class="brand-sub">微信消息网关 · Windows 4.2.0.53</div>
+        <div class="brand-name">wxhook</div>
+        <div class="brand-sub">微信消息网关 · wxhook</div>
       </div>
     </div>
     <div class="topbar-divider"></div>
@@ -838,6 +890,11 @@
         <span class="ico">⇄</span>消息回调
       </button>
 
+      <div class="side-label">注入</div>
+      <button class="nav-btn" data-pane="pane-inject-params">
+        <span class="ico">⚙</span>注入参数
+      </button>
+
       <div class="side-label">配置</div>
       <button class="nav-btn" data-pane="pane-service">
         <span class="ico">⚙</span>服务配置
@@ -853,11 +910,11 @@
         <div class="pane-head">
           <div>
             <h1>运行状态</h1>
-            <p>服务、注入、监听与发送队列的实时概览</p>
+            <p>wxhook 注入、登录与回调链路的实时概览</p>
           </div>
           <div class="pane-actions">
-            <button id="ovInjectBtn" class="btn btn-primary">注入并监听</button>
-            <button id="ovUnloadBtn" class="btn btn-outline-secondary">卸载</button>
+            <button id="ovInjectBtn" class="btn btn-primary">启动并注入</button>
+            <button id="ovUnloadBtn" class="btn btn-outline-secondary">结束微信</button>
           </div>
         </div>
         <div class="pane-scroll">
@@ -871,17 +928,12 @@
             <div class="sb-item">
               <span class="sb-label">注入</span>
               <span id="sbHook" class="sb-value off"><i class="sb-dot"></i>未注入</span>
+              <span id="sbHookPid" class="sb-extra">—</span>
             </div>
             <div class="sb-sep"></div>
             <div class="sb-item">
-              <span class="sb-label">监听</span>
-              <span id="sbListen" class="sb-value off"><i class="sb-dot"></i>未监听</span>
-              <span id="sbListenExtra" class="sb-extra">—</span>
-            </div>
-            <div class="sb-sep"></div>
-            <div class="sb-item">
-              <span class="sb-label">队列</span>
-              <span id="sbQueue" class="sb-value off">0</span>
+              <span class="sb-label">登录</span>
+              <span id="sbLogin" class="sb-value off"><i class="sb-dot"></i>未登录</span>
             </div>
             <div class="sb-sep"></div>
             <div class="sb-item">
@@ -902,9 +954,10 @@
               <table class="grid" id="ovRecentTable">
                 <thead>
                   <tr>
-                    <th style="width:96px">时间</th>
-                    <th style="width:76px">类型</th>
-                    <th style="width:210px">来自</th>
+                    <th class="col-c" style="width:96px">时间</th>
+                    <th class="col-c" style="width:76px">类型</th>
+                    <th class="col-c" style="width:200px">来自</th>
+                    <th class="col-c" style="width:150px">发送者</th>
                     <th>内容</th>
                   </tr>
                 </thead>
@@ -931,7 +984,7 @@
         </div>
         <div class="card mc">
           <div class="toolbar">
-            <input id="msgSearch" class="form-control" style="max-width:280px" placeholder="搜索 wxid / 内容 / msgId">
+            <input id="msgSearch" class="form-control" style="max-width:280px" placeholder="搜索 wxid / 发送者 / 内容">
             <div class="dropdown" id="msgTypeDropdown" style="width:132px">
               <button type="button" class="dropdown-toggle" id="msgTypeToggle">
                 <span id="msgTypeLabel">全部类型</span>
@@ -945,8 +998,15 @@
                 <button class="dropdown-item" data-value="1">文本</button>
                 <button class="dropdown-item" data-value="3">图片</button>
                 <button class="dropdown-item" data-value="34">语音</button>
+                <button class="dropdown-item" data-value="42">名片</button>
                 <button class="dropdown-item" data-value="43">视频</button>
-                <button class="dropdown-item" data-value="49">链接/文件</button>
+                <button class="dropdown-item" data-value="47">表情</button>
+                <button class="dropdown-item" data-value="48">位置</button>
+                <button class="dropdown-item" data-value="49">链接/附件</button>
+                <button class="dropdown-item" data-value="2001">红包</button>
+                <button class="dropdown-item" data-value="2002">小程序</button>
+                <button class="dropdown-item" data-value="2003">群邀请</button>
+                <button class="dropdown-item" data-value="10000">系统消息</button>
               </div>
             </div>
             <div style="margin-left:auto">
@@ -954,14 +1014,15 @@
             </div>
           </div>
           <div class="table-scroll">
-            <table class="grid">
+            <table class="grid" id="msgTable">
               <thead>
                 <tr>
-                  <th style="width:64px">#</th>
-                  <th style="width:104px">时间</th>
-                  <th style="width:88px">类型</th>
-                  <th style="width:220px">来自</th>
-                  <th style="width:140px">msgId</th>
+                  <th class="col-c" style="width:56px">#</th>
+                  <th class="col-c" style="width:100px">时间</th>
+                  <th class="col-c" style="width:120px">事件</th>
+                  <th class="col-c" style="width:76px">类型</th>
+                  <th class="col-c" style="width:180px">来自</th>
+                  <th class="col-c" style="width:140px">发送者</th>
                   <th>内容</th>
                 </tr>
               </thead>
@@ -970,7 +1031,7 @@
             <div id="msgEmpty" class="empty">
               <div class="empty-icon">✉</div>
               暂时还没有收到消息<br>
-              <span style="font-size:12.5px">先注入 Hook 并开始监听</span>
+              <span style="font-size:12.5px">先「启动并注入」微信</span>
             </div>
           </div>
         </div>
@@ -980,10 +1041,7 @@
         <div class="pane-head">
           <div>
             <h1>Hook 控制</h1>
-            <p>注入到 Weixin.exe，拦截消息与接管发送</p>
-          </div>
-          <div class="pane-actions">
-            <button id="hookRefreshBtn" class="btn btn-outline-secondary">刷新</button>
+            <p>注入 wxhook 到 Weixin.exe，通过其 HTTP API 收发消息</p>
           </div>
         </div>
         <div class="pane-scroll">
@@ -997,13 +1055,13 @@
                 </div>
                 <div class="sb-sep"></div>
                 <div class="sb-item">
-                  <span class="sb-label">监听</span>
-                  <span id="hookListening" class="sb-value off"><i class="sb-dot"></i>未监听</span>
+                  <span class="sb-label">登录</span>
+                  <span id="hookListening" class="sb-value off"><i class="sb-dot"></i>未登录</span>
                 </div>
                 <div class="sb-sep"></div>
                 <div class="sb-item">
-                  <span class="sb-label">队列</span>
-                  <span id="hookQueue" class="sb-value off">0</span>
+                  <span class="sb-label">端口</span>
+                  <span id="hookPort" class="sb-value off">—</span>
                 </div>
               </div>
             </div>
@@ -1013,12 +1071,11 @@
             <div class="card-head"><span class="wx-card-title">操作</span></div>
             <div class="card-body">
               <div class="row-gap">
-                <button id="injectBtn" class="btn btn-primary">注入并监听</button>
-                <button id="listenBtn" class="btn btn-outline-secondary">开始监听</button>
-                <button id="unloadBtn" class="btn btn-outline-danger">卸载 Hook</button>
+                <button id="injectBtn" class="btn btn-primary">启动并注入</button>
+                <button id="unloadBtn" class="btn btn-outline-danger">结束微信</button>
               </div>
               <div class="hint" style="margin-top:16px">
-                注入需要微信以相同权限运行。卸载会恢复原始字节，建议在停止服务前执行。
+                注入前会自动结束已有微信进程，再重新拉起并注入。结束微信会关闭微信客户端。
               </div>
             </div>
           </div>
@@ -1039,13 +1096,108 @@
           <div class="card">
             <div class="card-head">
               <span class="wx-card-title">回调地址</span>
-              <span class="wx-card-sub">每地址独立队列（容量 4096），失败重试 2 次</span>
+              <span class="wx-card-sub">wxhook 收到事件后直接 POST 推送</span>
             </div>
             <div class="card-body">
               <div id="callbackList"></div>
               <div id="callbackEmpty" class="empty" style="padding:48px 20px">
                 <div class="empty-icon">⇄</div>
                 还没有配置回调地址
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="pane-inject-params" class="pane" hidden>
+        <div class="pane-head">
+          <div>
+            <h1>注入参数</h1>
+            <p>选择 Hook DLL 并配置启动参数，保存后点击「Hook 控制」中的注入生效</p>
+          </div>
+          <div class="pane-actions">
+            <button id="injectSaveBtn" class="btn btn-primary">保存参数</button>
+          </div>
+        </div>
+        <div class="pane-scroll">
+          <div class="row g-3">
+            <!-- 左：基础参数 -->
+            <div class="col-md-7">
+              <div class="card">
+                <div class="card-head"><span class="wx-card-title">基础参数</span></div>
+                <div class="card-body">
+                  <div class="mb-3">
+                    <label class="form-label" for="injectDll">Hook DLL</label>
+                    <div class="dropdown" id="injectDllDropdown" style="width:100%">
+                      <button type="button" class="dropdown-toggle" id="injectDllToggle" style="width:100%;justify-content:space-between">
+                        <span id="injectDllLabel">— 选择 DLL —</span>
+                        <svg class="caret" viewBox="0 0 24 24" width="12" height="12" aria-hidden="true">
+                          <polyline points="6 9 12 15 18 9" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+                        </svg>
+                      </button>
+                      <div class="dropdown-menu" id="injectDllMenu" style="width:100%"></div>
+                    </div>
+                    <div class="hint">DLL 来自程序同目录 data\hooks\，有配套同名 .json 显示 [hook授权]</div>
+                  </div>
+                  <div class="mb-3">
+                    <label class="form-label" for="injectWeixinPath">微信 exe 路径</label>
+                    <input id="injectWeixinPath" class="form-control" placeholder="D:\weixin\Weixin.exe">
+                  </div>
+                  <div class="mb-3">
+                    <label class="form-label" for="injectPort">HTTP 端口 <span style="color:var(--bad)">*</span></label>
+                    <input id="injectPort" class="form-control" type="number" min="1024" max="65535" value="8888">
+                    <div class="hint">Hook 监听端口：发消息/查信息都走这里</div>
+                  </div>
+                  <div class="mb-3">
+                    <label class="form-label">回调地址</label>
+                    <div class="hint" id="injectCallbackHint" style="margin-top:0">
+                      由「消息回调」页统一管理，注入时自动写入 Hook 启动参数
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <!-- 右：启动参数扩展（勾选） -->
+            <div class="col-md-5">
+              <div class="card">
+                <div class="card-head">
+                  <span class="wx-card-title">启动参数扩展</span>
+                  <span class="wx-card-sub">勾选后写入启动 JSON</span>
+                </div>
+                <div class="card-body">
+                  <div class="cb-row">
+                    <input type="checkbox" class="form-check-input m-0" id="injectDecryptImg">
+                    <span>解密图片视频（decryptImg）</span>
+                  </div>
+                  <div class="cb-row">
+                    <input type="checkbox" class="form-check-input m-0" id="injectAutoLogin">
+                    <span>自动登录（autoLogin）</span>
+                  </div>
+                  <div class="cb-row">
+                    <input type="checkbox" class="form-check-input m-0" id="injectResend">
+                    <span>失败重发（resend）</span>
+                  </div>
+                  <div class="cb-row">
+                    <input type="checkbox" class="form-check-input m-0" id="injectHttpMode">
+                    <span>HTTP 模式切换（httpMode）</span>
+                  </div>
+                  <div class="cb-row">
+                    <input type="checkbox" class="form-check-input m-0" id="injectGroupMemberEvent">
+                    <span>群成员变动（groupMemberEvent）</span>
+                  </div>
+                  <div class="cb-row">
+                    <input type="checkbox" class="form-check-input m-0" id="injectRevokeMsgEvent">
+                    <span>撤回事件（revokeMsgEvent）</span>
+                  </div>
+                  <div class="cb-row">
+                    <input type="checkbox" class="form-check-input m-0" id="injectHookSilk">
+                    <span>解析语音（hookSilk）</span>
+                  </div>
+                  <div class="cb-row">
+                    <input type="checkbox" class="form-check-input m-0" id="injectHandleQuotedMsg">
+                    <span>处理引用回复（handleQuotedMsg）</span>
+                  </div>
+                </div>
               </div>
             </div>
           </div>
@@ -1082,12 +1234,6 @@
                   <input id="token" class="form-control" type="password" placeholder="留空表示不鉴权">
                   <div class="hint">设置后请求需带 Authorization: Bearer &lt;token&gt;；保存后立即生效</div>
                 </div>
-                <div class="col-12">
-                  <div class="form-check" style="font-size:13.5px">
-                    <input id="autoInject" class="form-check-input" type="checkbox">
-                    <label class="form-check-label" for="autoInject">启动时自动注入并开始监听</label>
-                  </div>
-                </div>
               </div>
             </div>
           </div>
@@ -1100,7 +1246,7 @@
                 <button id="stopBtn" class="btn btn-outline-secondary">停止服务</button>
               </div>
               <div class="hint" style="margin-top:16px">
-                停止服务会先卸载 Hook，等待已发消息 ACK（最多 2 秒）。
+                停止服务只关闭本地回调接收端口，不影响已注入的微信。
               </div>
             </div>
           </div>
@@ -1132,14 +1278,19 @@
     const INITIAL_STATE = __INITIAL_STATE__;
     const $ = (id) => document.getElementById(id);
 
-    const TYPE_LABEL = { 1: '文本', 3: '图片', 34: '语音', 42: '名片', 43: '视频', 47: '表情', 49: '链接' };
+    const TYPE_LABEL = {
+        1: '文本', 3: '图片', 34: '语音', 42: '名片', 43: '视频',
+        47: '表情', 48: '位置', 49: '链接/附件',
+        2001: '红包', 2002: '小程序', 2003: '群邀请', 10000: '系统消息',
+      };
 
     const view = {
       messages: [],
       search: '',
       typeFilter: '',
       configLoaded: false,
-      listening: false,
+      weixinRunning: false,
+      injectPort: 8888,
       logClearedAt: 0,
     };
 
@@ -1180,6 +1331,54 @@
         node.style.transform = 'translateY(6px)';
         setTimeout(() => node.remove(), 240);
       }, 4000);
+    }
+
+    // ==================== 通用弹窗 ====================
+    // 返回 { mask, body, close }，调用方自行填充 body 内容
+    function openModal(title, onSave) {
+      const mask = document.createElement('div');
+      mask.className = 'wx-modal-mask';
+
+      const modal = document.createElement('div');
+      modal.className = 'wx-modal';
+
+      const head = document.createElement('div');
+      head.className = 'wx-modal-head';
+      const titleEl = document.createElement('div');
+      titleEl.className = 'wx-modal-title';
+      titleEl.textContent = title;
+      const closeBtn = document.createElement('button');
+      closeBtn.className = 'wx-modal-close';
+      closeBtn.textContent = '×';
+      head.append(titleEl, closeBtn);
+
+      const body = document.createElement('div');
+      body.className = 'wx-modal-body';
+
+      const foot = document.createElement('div');
+      foot.className = 'wx-modal-foot';
+      const cancelBtn = document.createElement('button');
+      cancelBtn.className = 'btn btn-outline-secondary btn-sm';
+      cancelBtn.textContent = '取消';
+      const saveBtn = document.createElement('button');
+      saveBtn.className = 'btn btn-primary btn-sm';
+      saveBtn.textContent = '保存';
+      foot.append(cancelBtn, saveBtn);
+
+      modal.append(head, body, foot);
+      mask.appendChild(modal);
+      document.body.appendChild(mask);
+
+      const close = () => mask.remove();
+      closeBtn.onclick = close;
+      cancelBtn.onclick = close;
+      mask.addEventListener('click', (e) => { if (e.target === mask) close(); });
+      saveBtn.onclick = () => {
+        if (onSave) onSave();
+        close();
+      };
+
+      return { mask, body, close };
     }
 
       function addCallbackRow(url, enabled) {
@@ -1286,10 +1485,27 @@
       $('host').value = config.host || '127.0.0.1';
       $('port').value = config.port || 9999;
       $('token').value = config.token || '';
-      $('autoInject').checked = !!config.auto_inject;
       $('callbackList').innerHTML = '';
       (config.callbacks || []).forEach((item) => addCallbackRow(item.url, item.enabled));
       syncCallbackEmpty();
+
+      // 注入参数
+      const inj = config.inject || {};
+      if (inj.dll) {
+        $('injectDllLabel').textContent = inj.dll;
+        $('injectDllToggle').classList.add('active');
+      }
+      $('injectWeixinPath').value = inj.weixin_path || '';
+      $('injectPort').value = inj.port || 8888;
+      view.injectPort = inj.port || 8888;
+      $('injectDecryptImg').checked = !!inj.decrypt_img;
+      $('injectAutoLogin').checked = !!inj.auto_login;
+      $('injectResend').checked = !!inj.resend;
+      $('injectHttpMode').checked = !!inj.http_mode;
+      $('injectGroupMemberEvent').checked = !!inj.group_member_event;
+      $('injectRevokeMsgEvent').checked = !!inj.revoke_msg_event;
+      $('injectHookSilk').checked = !!inj.hook_silk;
+      $('injectHandleQuotedMsg').checked = !!inj.handle_quoted_msg;
     }
 
     function collectConfig() {
@@ -1301,15 +1517,32 @@
         host: $('host').value.trim(),
         port: parseInt($('port').value || '0', 10),
         token: $('token').value.trim(),
-        auto_inject: $('autoInject').checked,
         callbacks: callbacks,
+        inject: {
+          dll: $('injectDllLabel').textContent.trim() === '— 选择 DLL —' ? '' : $('injectDllLabel').textContent.trim(),
+          weixin_path: $('injectWeixinPath').value.trim(),
+          port: parseInt($('injectPort').value || '0', 10),
+          decrypt_img: $('injectDecryptImg').checked,
+          auto_login: $('injectAutoLogin').checked,
+          resend: $('injectResend').checked,
+          http_mode: $('injectHttpMode').checked,
+          group_member_event: $('injectGroupMemberEvent').checked,
+          revoke_msg_event: $('injectRevokeMsgEvent').checked,
+          hook_silk: $('injectHookSilk').checked,
+          handle_quoted_msg: $('injectHandleQuotedMsg').checked,
+        },
       };
     }
 
-    function formatTime(seconds) {
-      if (!seconds) return '—';
-      const date = new Date(seconds * 1000);
-      if (Number.isNaN(date.getTime())) return String(seconds);
+    // wxhook 的 timeStamp 是 13 位毫秒时间戳（官方文档），直接当毫秒用
+    function formatTime(ms) {
+      if (!ms) return '—';
+      const value = Number(ms);
+      if (!Number.isFinite(value) || value <= 0) return String(ms);
+      // 兼容：10 位秒级时间戳自动升到毫秒
+      const millis = value < 1e12 ? value * 1000 : value;
+      const date = new Date(millis);
+      if (Number.isNaN(date.getTime())) return String(ms);
       const pad = (n) => String(n).padStart(2, '0');
       return pad(date.getHours()) + ':' + pad(date.getMinutes()) + ':' + pad(date.getSeconds());
     }
@@ -1324,7 +1557,7 @@
       return view.messages.filter((item) => {
         if (type && String(item.msg_type) !== type) return false;
         if (!keyword) return true;
-        return [item.from, item.content, String(item.msg_type), String(item.msg_id)]
+        return [item.from_wxid, item.from, item.content, item.sender]
           .some((f) => String(f == null ? '' : f).toLowerCase().includes(keyword));
       });
     }
@@ -1340,9 +1573,13 @@
 
       $('msgEmpty').style.display = list.length ? 'none' : 'block';
       if (!list.length) {
-        $('msgEmpty').innerHTML = view.messages.length
-          ? '<div class="empty-icon">🔍</div>没有匹配的消息'
-          : '<div class="empty-icon">✉</div>暂时还没有收到消息<br><span style="font-size:12.5px">先注入 Hook 并开始监听</span>';
+        if (view.messages.length) {
+          $('msgEmpty').innerHTML = '<div class="empty-icon">🔍</div>没有匹配的消息';
+        } else if (!view.weixinRunning) {
+          $('msgEmpty').innerHTML = '<div class="empty-icon">✉</div>暂时还没有收到消息<br><span style="font-size:12.5px">先「启动并注入」微信</span>';
+        } else {
+          $('msgEmpty').innerHTML = '<div class="empty-icon">✉</div>微信已注入，等待消息<br><span style="font-size:12.5px">收到消息后会实时出现在这里</span>';
+        }
         return;
       }
 
@@ -1351,32 +1588,43 @@
         const tr = document.createElement('tr');
 
         const seq = document.createElement('td');
-        seq.className = 'mono';
+        seq.className = 'mono col-c';
         seq.style.color = 'var(--faint)';
         seq.textContent = m.seq;
 
         const time = document.createElement('td');
-        time.className = 'mono';
+        time.className = 'mono col-c';
         time.textContent = formatTime(m.timestamp);
 
+        // 事件：收到群聊消息 / 收到私聊消息 / 自己发出消息（方向由后端 msg_source 决定配色）
+        const event = document.createElement('td');
+        event.className = 'col-c';
+        const evt = m.event_label || '';
+        const isOut = m.msg_source === 1;
+        const evtClass = isOut ? 't43' : (m.from_type === 2 ? 't1' : 't3');
+        event.innerHTML = evt
+          ? '<span class="tag ' + evtClass + '">' + escapeHtml(evt) + '</span>'
+          : '—';
+
         const type = document.createElement('td');
+        type.className = 'col-c';
         type.innerHTML = typeTag(m.msg_type);
 
         const from = document.createElement('td');
-        from.className = 'mono';
+        from.className = 'mono col-c';
         from.innerHTML = '<span class="truncate">' + escapeHtml(m.from || '—') + '</span>';
-        from.title = m.from || '';
+        from.title = (m.from || '') + (m.from_wxid ? ' (' + m.from_wxid + ')' : '');
 
-        const id = document.createElement('td');
-        id.className = 'mono';
-        id.style.color = 'var(--muted)';
-        id.textContent = m.msg_id;
+        const sender = document.createElement('td');
+        sender.className = 'mono col-c';
+        sender.innerHTML = '<span class="truncate">' + escapeHtml(m.sender || '—') + '</span>';
+        sender.title = m.sender || '';
 
         const content = document.createElement('td');
         content.innerHTML = '<span class="truncate">' + escapeHtml(m.content || '') + '</span>';
         content.title = m.content || '';
 
-        tr.append(seq, time, type, from, id, content);
+        tr.append(seq, time, event, type, from, sender, content);
         frag.appendChild(tr);
       });
       body.appendChild(frag);
@@ -1403,18 +1651,23 @@
       list.forEach((m) => {
         const tr = document.createElement('tr');
         const time = document.createElement('td');
-        time.className = 'mono';
+        time.className = 'mono col-c';
         time.textContent = formatTime(m.timestamp);
         const type = document.createElement('td');
+        type.className = 'col-c';
         type.innerHTML = typeTag(m.msg_type);
         const from = document.createElement('td');
-        from.className = 'mono';
+        from.className = 'mono col-c';
         from.innerHTML = '<span class="truncate">' + escapeHtml(m.from || '—') + '</span>';
         from.title = m.from || '';
+        const sender = document.createElement('td');
+        sender.className = 'mono col-c';
+        sender.innerHTML = '<span class="truncate">' + escapeHtml(m.sender || '—') + '</span>';
+        sender.title = m.sender || '';
         const content = document.createElement('td');
         content.innerHTML = '<span class="truncate">' + escapeHtml(m.content || '') + '</span>';
         content.title = m.content || '';
-        tr.append(time, type, from, content);
+        tr.append(time, type, from, sender, content);
         frag.appendChild(tr);
       });
       body.appendChild(frag);
@@ -1434,49 +1687,66 @@
       el.innerHTML = (withDot ? '<i class="sb-dot"></i>' : '') + escapeHtml(text);
     }
 
-    function renderStatus(status, serverRunning, callbackList, addr) {
-      view.listening = !!status.listening;
-
-
-
-      const q = status.queued || 0;
+    function renderStatus(status, serverRunning, callbackList, addr, wxhook, message_injecting) {
+      const d = wxhook || {};
+      const reachable = !!d.reachable;
+      const loggedIn = !!d.logged_in;
+      // 官方 result.status：0未登录 1待手机确认 2登录中 3完成 4点击登录界面 5未知
+      const LOGIN_TEXT = {
+        0: '未登录', 1: '待手机确认', 2: '登录中…', 3: '已登录',
+        4: '点击登录界面', 5: '未知',
+      };
+      const loginStatus = typeof d.login_status === 'number' ? d.login_status : -1;
+      const loginText = !reachable ? '未登录' : (LOGIN_TEXT[loginStatus] || '未登录');
+      view.weixinRunning = reachable;
+      if (window.__markInjectHint) window.__markInjectHint();
       const cbCount = callbackList ? callbackList.length : (status.callbacks || 0);
 
       // 概览状态条
       setSb('sbHttp', serverRunning ? '运行中' : '已停止', serverRunning ? 'ok' : 'off', true);
       if ($('sbAddr')) $('sbAddr').textContent = serverRunning && addr && addr !== '—' ? 'http://' + addr : '—';
-      setSb('sbHook', status.injected ? '已注入' : '未注入', status.injected ? 'ok' : 'off', true);
-      setSb('sbListen', status.listening ? '监听中' : '未监听', status.listening ? 'ok' : 'off', true);
-      if ($('sbListenExtra')) $('sbListenExtra').textContent = status.listening ? '已接收 ' + view.messages.length + ' 条' : '—';
-      setSb('sbQueue', String(q), q > 0 ? 'warn' : 'off', false);
+      setSb('sbHook', reachable ? '已注入' : '未注入', reachable ? 'ok' : 'off', true);
+      if ($('sbHookPid')) $('sbHookPid').textContent = d.pid ? ('pid ' + d.pid) : '—';
+      setSb('sbLogin', loginText, loggedIn ? 'ok' : (reachable ? 'warn' : 'off'), true);
       setSb('sbCallbacks', String(cbCount), cbCount > 0 ? 'ok' : 'off', false);
 
-      // Hook 面板
-      setSb('hookInjected', status.injected ? '已注入' : '未注入', status.injected ? 'ok' : 'off', true);
-      setSb('hookListening', status.listening ? '监听中' : '未监听', status.listening ? 'ok' : 'off', true);
-      setSb('hookQueue', String(q), q > 0 ? 'warn' : 'off', false);
+      // Hook 面板（wxhook：注入 / 登录 / 端口）
+      setSb('hookInjected', reachable ? '已注入' : '未注入', reachable ? 'ok' : 'off', true);
+      setSb('hookListening', loginText, loggedIn ? 'ok' : (reachable ? 'warn' : 'off'), true);
+      if ($('hookPort')) {
+        const p = view.injectPort || '—';
+        $('hookPort').textContent = reachable ? String(p) : '—';
+        $('hookPort').className = 'sb-value ' + (reachable ? 'ok' : 'off');
+      }
 
-      $('startBtn').disabled = serverRunning;
-      $('stopBtn').disabled = !serverRunning;
-      $('injectBtn').disabled = !serverRunning || status.injected;
-      $('ovInjectBtn').disabled = !serverRunning || status.injected;
-      $('unloadBtn').disabled = !status.injected;
-      $('ovUnloadBtn').disabled = !status.injected;
-      $('listenBtn').disabled = !status.injected;
-      $('listenBtn').textContent = status.listening ? '取消监听' : '开始监听';
+      // 注入按钮：注入中禁用；已注入时提示会先结束微信再重启注入
+      const busy = !!message_injecting;
+      const label = busy ? '注入中…' : (reachable ? '重启并注入' : '启动并注入');
+      $('ovInjectBtn').disabled = busy;
+      $('ovInjectBtn').textContent = label;
+      if ($('injectBtn')) {
+        $('injectBtn').disabled = busy;
+        $('injectBtn').textContent = label;
+      }
+      $('unloadBtn').disabled = !reachable;
+      $('ovUnloadBtn').disabled = !reachable;
 
-
+      // 服务控制按钮状态（服务已在跑：启动禁用、停止可用）
+      if ($('startBtn')) $('startBtn').disabled = serverRunning;
+      if ($('stopBtn')) $('stopBtn').disabled = !serverRunning;
     }
 
     function applyState(message) {
       if (!message) return;
+      // 后端判定状态未变化 → 不渲染任何东西
+      if (message.type === 'noop') return;
       if (!view.configLoaded && message.config) {
         renderConfig(message.config);
         view.configLoaded = true;
       }
       const status = message.status || {};
       view.messages = message.messages || [];
-      renderStatus(status, !!message.server_running, message.callback_list, message.addr);
+      renderStatus(status, !!message.server_running, message.callback_list, message.addr, message.wxhook, message.injecting);
       renderMessages();
       renderRecent();
       if (!view.logClearedAt) {
@@ -1491,113 +1761,117 @@
           if (window.onTestResult) window.onTestResult(result);
         });
       }
+      // hooks 列表（注入参数页 dll 下拉）
+      if (message.hooks && window.onHooks) {
+        window.onHooks(message.hooks);
+      }
     }
 
-    window.onNative = applyState;
-
-    $('startBtn').onclick = () => post('start_server');
-    $('stopBtn').onclick = () => post('stop_server');
-    $('saveBtn').onclick = () => post('save_config', { config: collectConfig() });
-    $('injectBtn').onclick = () => post('inject');
-    $('ovInjectBtn').onclick = () => post('inject');
-    $('unloadBtn').onclick = () => post('unload');
-    $('ovUnloadBtn').onclick = () => post('unload');
-    $('listenBtn').onclick = () => post(view.listening ? 'unlisten' : 'listen');
-    $('hookRefreshBtn').onclick = () => post('sync');
-    $('addCallbackBtn').onclick = () => {
-      addCallbackRow('', true);
-      const rows = $('callbackList').children;
-      const last = rows[rows.length - 1];
-      if (last) last.querySelector('input[type=text]').focus();
-    };
-
-    $('msgSearch').addEventListener('input', (e) => { view.search = e.target.value.trim(); renderMessages(); });
-    // 自定义下拉
-    (function initTypeDropdown() {
-      const root = $('msgTypeDropdown');
-      const toggle = $('msgTypeToggle');
-      const menu = $('msgTypeMenu');
-      const label = $('msgTypeLabel');
-      if (!root || !toggle || !menu) return;
-
-      const close = () => root.classList.remove('open');
-
-      toggle.addEventListener('click', (event) => {
-        event.stopPropagation();
-        root.classList.toggle('open');
-      });
-
-      menu.querySelectorAll('.dropdown-item').forEach((item) => {
-        item.addEventListener('click', (event) => {
-          event.stopPropagation();
-          menu.querySelectorAll('.dropdown-item').forEach((other) => other.classList.remove('active'));
-          item.classList.add('active');
-          label.textContent = item.textContent;
-          view.typeFilter = item.dataset.value || '';
-          close();
-          renderMessages();
-        });
-      });
-
-      document.addEventListener('click', close);
-      document.addEventListener('keydown', (event) => {
-        if (event.key === 'Escape') close();
-      });
-    })();
-    // 复制到剪贴板：优先 clipboard API，失败降级到 textarea + execCommand
-    async function copyText(text) {
-      try {
-        if (navigator.clipboard) {
-          await navigator.clipboard.writeText(text);
-          return true;
+    // ==================== 注入参数页 ====================
+    function renderDllMenu(hooks) {
+      const menu = $('injectDllMenu');
+      if (!menu) return;
+      menu.innerHTML = '';
+      if (!hooks || !hooks.length) {
+        const empty = document.createElement('div');
+        empty.className = 'dropdown-item';
+        empty.style.opacity = '.5';
+        empty.textContent = 'hooks\\ 目录暂无 DLL';
+        menu.appendChild(empty);
+        return;
+      }
+      hooks.forEach((item) => {
+        const row = document.createElement('button');
+        row.className = 'dropdown-item';
+        row.dataset.dll = item.name;
+        row.style.display = 'flex';
+        row.style.alignItems = 'center';
+        row.style.gap = '8px';
+        const name = document.createElement('span');
+        name.textContent = item.name;
+        row.appendChild(name);
+        if (item.has_config) {
+          const tag = document.createElement('span');
+          tag.className = 'tag t1';
+          tag.textContent = 'hook授权';
+          row.appendChild(tag);
         }
-      } catch (error) { /* 掉到降级 */ }
-      try {
-        const area = document.createElement('textarea');
-        area.value = text;
-        area.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0;';
-        document.body.appendChild(area);
-        area.focus();
-        area.select();
-        const ok = document.execCommand('copy');
-        document.body.removeChild(area);
-        return ok;
-      } catch (error) { return false; }
+        row.addEventListener('click', (event) => {
+          event.stopPropagation();
+          $('injectDllLabel').textContent = item.name;
+          $('injectDllToggle').classList.add('active');
+          $('injectDllDropdown').classList.remove('open');
+          menu.querySelectorAll('.dropdown-item').forEach((other) => other.classList.remove('active'));
+          row.classList.add('active');
+        });
+        menu.appendChild(row);
+      });
     }
 
-    $('msgCopyBtn').onclick = () => {
-      const list = filteredMessages();
-      if (!list.length) { toast('没有可复制的消息', 'warning'); return; }
-      const text = JSON.stringify(list, null, 2);
-      // 交给 Rust 侧写剪贴板，绕过 WebView clipboard 限制
-      post('copy_text', { text: text });
-    };
-
-    $('logClearBtn').onclick = () => {
-      view.logClearedAt = 1;
-      $('logBox').textContent = '（视图已清空，重新加载后恢复）';
-      toast('日志视图已清空', 'success');
-    };
-    $('logCopyBtn').onclick = async () => {
-      try {
-        await navigator.clipboard.writeText($('logBox').textContent);
-        toast('日志已复制', 'success');
-      } catch (error) { toast('复制失败：' + error.message, 'danger'); }
-    };
-
-    document.addEventListener('keydown', (event) => {
-      if (!event.ctrlKey || event.altKey) return;
-      const map = {
-        '1': 'pane-overview', '2': 'pane-messages', '3': 'pane-hook',
-        '4': 'pane-callbacks', '5': 'pane-service', '6': 'pane-log',
-      };
-      const target = map[event.key];
-      if (target) { event.preventDefault(); activatePane(target); }
+    // 打开下拉时向 Rust 要最新 hook 列表；收起时不刷新
+    $('injectDllToggle').addEventListener('click', (event) => {
+      event.stopPropagation();
+      const dropdown = $('injectDllDropdown');
+      const willOpen = !dropdown.classList.contains('open');
+      dropdown.classList.toggle('open');
+      if (willOpen) post('scan_hooks');
     });
+
+    window.onHooks = function (hooks) {
+      renderDllMenu(hooks);
+      // 恢复选中态（重建后 active 会丢）
+      const selected = $('injectDllLabel').textContent.trim();
+      if (selected && selected !== '— 选择 DLL —') {
+        const items = $('injectDllMenu').querySelectorAll('.dropdown-item');
+        let matched = false;
+        items.forEach((row) => {
+          const isMatch = row.dataset.dll === selected || row.textContent.trim().startsWith(selected);
+          row.classList.toggle('active', isMatch);
+          if (isMatch) matched = true;
+        });
+        if (!matched) {
+          $('injectDllLabel').textContent = '— 选择 DLL —';
+          $('injectDllToggle').classList.remove('active');
+        }
+      }
+    };
+
+    // 保存注入参数
+    $('injectSaveBtn').onclick = () => {
+      post('save_config', { config: collectConfig(), silent: false });
+    };
+
+    // 微信运行中改注入参数 → 输入框旁实时提醒需重启
+    (function watchInjectChanges() {
+      const fields = [
+        'injectPort', 'injectWeixinPath',
+        'injectDecryptImg', 'injectAutoLogin', 'injectResend', 'injectHttpMode',
+        'injectGroupMemberEvent', 'injectRevokeMsgEvent', 'injectHookSilk',
+        'injectHandleQuotedMsg',
+      ];
+      const mark = () => {
+        const hint = $('injectCallbackHint');
+        if (!hint) return;
+        if (view.weixinRunning) {
+          hint.textContent = '⚠ 微信正在运行，改动需点「重启并注入」才生效';
+          hint.style.color = 'var(--warn)';
+        } else {
+          hint.textContent = '由「消息回调」页统一管理，注入时自动写入 Hook 启动参数';
+          hint.style.color = '';
+        }
+      };
+      fields.forEach((id) => {
+        const el = $(id);
+        if (el) el.addEventListener('change', mark);
+      });
+      window.__markInjectHint = mark;
+    })();
+
+    document.addEventListener('click', () => $('injectDllDropdown') && $('injectDllDropdown').classList.remove('open'));
 
     if (INITIAL_STATE) applyState(INITIAL_STATE);
     syncCallbackEmpty();
-    setInterval(() => post('sync'), 800);
+    setInterval(() => post('sync'), 500);
   </script>
 </body>
 </html>

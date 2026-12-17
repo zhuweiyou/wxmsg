@@ -1,14 +1,10 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/wxmsg",
-    "crates/wxmsg-hook",
-    "crates/wxmsg-proto",
-    "crates/wxmsg-demo",
-    "crates/wxmsg-http",
-    "crates/wxmsg-gui",
+    "crates/wxhook",
+    "crates/wxhook-gui",
 ]
-default-members = ["crates/wxmsg-gui"]
+default-members = ["crates/wxhook"]
 
 [workspace.package]
 version = "0.1.0"
